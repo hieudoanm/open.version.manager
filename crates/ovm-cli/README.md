@@ -2,27 +2,38 @@
 
 The **OVM** command-line interface — a dev tool and runtime version manager.
 `src/lib.rs` implements the command surface over `ovm-core`; `src/fetch.rs`
-contains the runtime downloaders; `src/main.rs` is a thin binary that handles
-shim dispatch (when the executable name matches a tool like `node`, argv is
-rewritten to `ovm shim node …`).
+contains runtime downloaders, provenance, shim creation and execution;
+`src/report.rs` contains shared machine-readable inventory/diagnostics;
+`src/mcp.rs` implements the stdio MCP server; `src/tui/` implements the ratatui
+UI. `src/main.rs` is a thin binary that handles shim dispatch (when the
+executable name matches a tool like `node`, argv is rewritten to
+`ovm shim node …`).
 
 ## Commands
 
 ```bash
 ovm setup                         # create shims and print PATH setup
 ovm install node@22 python@3.13   # or: ovm install node 22 python 3.13
-ovm install go 1.23 rust stable
+ovm install go 1.23 rust stable   # independent installs run in parallel
 ovm use node 22 [--path]          # global default or project pin (.ovm.toml)
-ovm uninstall node 22
+ovm uninstall node 22             # multiple specs are accepted
 ovm alias node default 22         # nvm-style aliases
 ovm unalias node default
-ovm list                          # resolved + installed versions per tool
-ovm ls-remote node                # remote versions
-ovm current node                  # resolved version
-ovm lock [tools…]                 # write ovm.lock
-ovm which node                    # path to the resolved binary
-ovm plugins                       # list registry plugins
-ovm doctor                        # diagnose paths and shim PATH setup
+ovm list [--json]                 # resolved + installed versions per tool
+ovm ls-remote node [--json]       # remote versions
+ovm outdated [tools…] [--json]    # compatible updates
+ovm upgrade node 22 [--dry-run]   # or: ovm upgrade --all
+ovm prune --dry-run               # destructive only with --yes
+ovm lock [tools…]                 # write ovm.lock with available provenance
+ovm sync [--dry-run]              # install exact locked versions
+ovm component add rustfmt clippy  # manage Rust components
+ovm current node [--json]         # resolved version
+ovm which node [--json]           # path to the resolved binary
+ovm plugins [--json]              # list registry plugins
+ovm doctor [--json]               # diagnose paths and shim PATH setup
+ovm bench node [--json]           # shim resolution latency
+ovm mcp                           # stdio MCP server
+ovm self-update                   # checksum-verified CLI update
 ovm tui                           # interactive ratatui UI (alias: ui)
 ```
 
@@ -32,6 +43,11 @@ Project pins are read from `.ovm.toml`, `.tool-versions`, `.nvmrc`,
 Corepack; Corepack honors each project's `packageManager` field and stores its
 cache under `$OVM_HOME/cache/corepack` unless `COREPACK_HOME` is already set.
 Hidden plumbing: `ovm shim <tool> [args…]`.
+
+`OVM_MIRROR` rewrites download origins while preserving paths, and
+`OVM_OFFLINE=1` forbids uncached metadata/archive downloads. Windows runtime
+support is initial and experimental; see `docs/02-features.md` for current
+limitations.
 
 ## Build
 
