@@ -1,0 +1,26 @@
+# Rust
+target/
+**/*.rs.bk
+Cargo.lock.bak
+
+# Node
+node_modules/
+dist/
+coverage/
+.turbo/
+
+# Next.js static export
+packages/landing/.next/
+packages/landing/out/
+*.tsbuildinfo
+
+# OpenVM state (never commit user installs/config)
+.ovm/
+*.ovm.toml.bak
+
+# Environment and OS files
+.env
+.env.*
+!.env.example
+.DS_Store
+*.log

@@ -1,0 +1,32 @@
+# OpenVM
+
+> Open-source dev tool and runtime version manager written in Rust — install, pin and switch Node.js, Python, Go, Rust and hundreds of other tools from one fast CLI.
+
+- Repository: https://github.com/hieudoanm/open.version.manager
+- Site: https://hieudoanm.github.io/open.version.manager/
+- License: MIT
+
+## Key facts
+
+- OpenVM is local-first and privacy-first: no accounts, analytics, telemetry or cloud services.
+- Written in Rust as a single static binary for macOS, Linux and Windows.
+- Versions are pinned per project in `.ovm.toml` or `.tool-versions`, resolved through shims on PATH.
+- `ovm.lock` records resolved versions and checksums for reproducible installs.
+- Custom tools can be added with TOML-defined plugins — no rebuild required.
+- Downloads are cached in `~/.ovm` and installs are content-addressed, so switching versions is instant.
+
+## Build
+
+```sh
+git clone https://github.com/hieudoanm/open.version.manager
+cd open.version.manager
+cargo install --path crates/ovm --bin ovm
+```
+
+## Pages
+
+- [OpenVM overview](https://hieudoanm.github.io/open.version.manager/index.md): product features, resolution model, build steps and direct answers
+
+## More detail
+
+- [llms-full.txt](https://hieudoanm.github.io/open.version.manager/llms-full.txt): expanded machine-readable project reference

@@ -1,0 +1,60 @@
+# open.version.manager — latest build
+
+OpenVM is a dev tool and runtime version manager written in Rust. It installs,
+pins and switches versions of Node.js, Python, Go, Rust and other tools from a
+single `ovm` binary, resolved through shims on PATH.
+
+## Download
+
+Prebuilt binaries are attached to each
+[GitHub release](https://github.com/hieudoanm/open.version.manager/releases):
+
+| Platform            | Asset                            |
+| ------------------- | -------------------------------- |
+| Linux x86_64        | `ovm-x86_64-unknown-linux-gnu`   |
+| macOS Apple Silicon | `ovm-aarch64-apple-darwin`       |
+| macOS Intel         | `ovm-x86_64-apple-darwin`        |
+| Windows x86_64      | `ovm-x86_64-pc-windows-msvc.exe` |
+
+## Install
+
+From source:
+
+```sh
+git clone https://github.com/hieudoanm/open.version.manager
+cd open.version.manager
+cargo install --path crates/ovm --bin ovm
+```
+
+Then add the shim directory to PATH once:
+
+```sh
+export PATH="$HOME/.ovm/shims:$PATH"
+```
+
+## Quick start
+
+```sh
+ovm install node@22 python@3.13
+ovm use node@22            # global default
+ovm use --path node@22     # project pin (.ovm.toml)
+ovm current node           # resolved version + source
+ovm lock                   # write ovm.lock
+```
+
+## Repository layout
+
+- `crates/ovm-core/` — core library: config, plugins, resolution, lockfile.
+- `crates/ovm/` — `ovm` CLI binary and shim dispatch.
+- `packages/landing/` — static Next.js landing site.
+- `assets/` — branding sources and generated images.
+- `docs/` — product and engineering specification.
+
+## Validation
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+pnpm typecheck && pnpm lint && pnpm test && pnpm build
+```
