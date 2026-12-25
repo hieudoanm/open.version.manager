@@ -1,0 +1,81 @@
+name: CI / CLI
+
+permissions:
+  contents: read
+
+'on':
+  push:
+    branches: ['master']
+    paths:
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/ci-cli.yaml'
+  pull_request:
+    paths:
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/ci-cli.yaml'
+  workflow_dispatch:
+
+concurrency:
+  group:
+    ci-cli-${{ github.workflow }}-${{ github.event.pull_request.number ||
+    github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cli-quality:
+    name: CLI - Quality
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2.9.3
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test
+        run: OVM_HOME="$RUNNER_TEMP/ovm" cargo test --workspace
+      - name: Smoke test
+        run: |
+          cargo build -p ovm-cli
+          OVM_HOME="$RUNNER_TEMP/ovm" ./target/debug/ovm doctor
+          OVM_HOME="$RUNNER_TEMP/ovm" ./target/debug/ovm plugins
+
+  windows-quality:
+    name: CLI - Windows Quality
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2.9.3
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --workspace
+        env:
+          OVM_HOME: ${{ runner.temp }}\ovm-test
+      - name: Smoke test
+        run: |
+          cargo build -p ovm-cli
+          $env:OVM_HOME = "${{ runner.temp }}\ovm-smoke"
+          ./target/debug/ovm.exe doctor
+          ./target/debug/ovm.exe plugins
+          ./target/debug/ovm.exe cache list

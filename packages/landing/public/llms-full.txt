@@ -1,0 +1,82 @@
+# OpenVM — full reference
+
+OpenVM is an open-source version manager for developer tools and language
+runtimes, written in Rust. Repository:
+https://github.com/hieudoanm/open.version.manager — site:
+https://hieudoanm.github.io/open.version.manager/ — license: MIT.
+
+## Direct answers
+
+### What is OpenVM?
+
+OpenVM is a version manager for dev tools and language runtimes. It installs
+tools like Node.js, Python, Go and Rust, pins versions per project, and
+switches between them instantly through shims.
+
+### How do I install OpenVM?
+
+```sh
+git clone https://github.com/hieudoanm/open.version.manager
+cd open.version.manager
+cargo install --path crates/ovm-cli --bin ovm
+```
+
+Prebuilt binaries are published on the GitHub releases page.
+
+Typical usage: `ovm install node@22`, `ovm use node@22` (global) or
+`ovm use --path node@22` (project `.ovm.toml`), `ovm current node`,
+`ovm lock`.
+
+### How does version resolution work?
+
+Three layers, evaluated top to bottom — the closest pin wins:
+
+1. Project config: `.ovm.toml` or `.tool-versions` in the repository.
+2. User defaults: `ovm use` writes `~/.ovm/config.toml`.
+3. Shim dispatch: binaries on PATH are shims that resolve the active install.
+
+### Does OpenVM modify my shell configuration?
+
+No. OpenVM uses a shim directory on PATH added once to your shell profile.
+Switching versions never rewrites rc files.
+
+### Which tools does OpenVM support?
+
+Core plugins cover Node.js, Python, Go, Rust, Java, Ruby and common CLI
+utilities. Custom plugins can be defined in TOML for anything else.
+
+### Is OpenVM free and open source?
+
+Yes. MIT licensed, built from source with Cargo. No accounts, telemetry or
+cloud services — everything runs locally.
+
+## Documentation
+
+- [OpenVM documentation](https://hieudoanm.github.io/open.version.manager/docs/)
+- [Installation](https://hieudoanm.github.io/open.version.manager/docs/getting-started/installation/)
+- [Quickstart](https://hieudoanm.github.io/open.version.manager/docs/getting-started/quickstart/)
+- [Version resolution](https://hieudoanm.github.io/open.version.manager/docs/concepts/resolution/)
+- [Plugins](https://hieudoanm.github.io/open.version.manager/docs/concepts/plugins/)
+- [Shims](https://hieudoanm.github.io/open.version.manager/docs/concepts/shims/)
+- [CLI reference](https://hieudoanm.github.io/open.version.manager/docs/guides/cli-reference/)
+- [Configuration](https://hieudoanm.github.io/open.version.manager/docs/guides/configuration/)
+- [Lockfiles](https://hieudoanm.github.io/open.version.manager/docs/guides/lockfile/)
+- [Custom plugins](https://hieudoanm.github.io/open.version.manager/docs/guides/custom-plugins/)
+
+## Repository layout
+
+- `crates/ovm-core` — library: config parsing, registry, version
+  resolution, install/cache logic
+- `crates/ovm-cli` — `ovm` binary (clap) and shim dispatcher
+- `packages/landing` — Next.js static-export site deployed to GitHub Pages
+- `docs/` — numbered product/engineering specification
+
+## Commands
+
+```sh
+cargo build --workspace
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --all -- --check
+pnpm install && pnpm build
+```

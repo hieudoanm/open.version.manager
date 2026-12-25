@@ -1,0 +1,13 @@
+node_modules/
+vendor/
+pnpm-lock.yaml
+dist/
+coverage/
+target/
+.next/
+out/
+pkg/
+test-results/
+playwright-report/
+.turbo/
+assets/**/*.png

@@ -1,0 +1,53 @@
+# OpenVM
+
+> Open-source dev tool and runtime version manager written in Rust — install, pin and switch Node.js, Python, Go, Rust and hundreds of other tools from one fast CLI.
+
+- Repository: https://github.com/hieudoanm/open.version.manager
+- Site: https://hieudoanm.github.io/open.version.manager/
+- License: MIT
+
+## Key facts
+
+- OpenVM is local-first and privacy-first: no accounts, analytics, telemetry or cloud services.
+- Written in Rust as a single static binary for macOS, Linux and Windows.
+- Versions are pinned per project in `.ovm.toml` or `.tool-versions`, resolved through shims on PATH.
+- `ovm.lock` records resolved versions and checksums for reproducible installs.
+- Custom tools can be added with TOML-defined plugins — no rebuild required.
+- Downloads are cached in `~/.ovm` and installs are content-addressed, so switching versions is instant.
+
+## Build
+
+```sh
+git clone https://github.com/hieudoanm/open.version.manager
+cd open.version.manager
+cargo install --path crates/ovm-cli --bin ovm
+```
+
+## Documentation
+
+### getting-started
+
+- [Installation](https://hieudoanm.github.io/open.version.manager/docs/getting-started/installation/)
+- [Quickstart](https://hieudoanm.github.io/open.version.manager/docs/getting-started/quickstart/)
+### concepts
+
+- [Version resolution](https://hieudoanm.github.io/open.version.manager/docs/concepts/resolution/)
+- [Plugins](https://hieudoanm.github.io/open.version.manager/docs/concepts/plugins/)
+- [Shims](https://hieudoanm.github.io/open.version.manager/docs/concepts/shims/)
+### guides
+
+- [CLI reference](https://hieudoanm.github.io/open.version.manager/docs/guides/cli-reference/)
+- [Configuration](https://hieudoanm.github.io/open.version.manager/docs/guides/configuration/)
+- [Lockfiles](https://hieudoanm.github.io/open.version.manager/docs/guides/lockfile/)
+- [Custom plugins](https://hieudoanm.github.io/open.version.manager/docs/guides/custom-plugins/)
+### overview
+
+- [OpenVM documentation](https://hieudoanm.github.io/open.version.manager/docs/)
+
+## Pages
+
+- [OpenVM overview](https://hieudoanm.github.io/open.version.manager/index.md): product features, resolution model, build steps and direct answers
+
+## More detail
+
+- [llms-full.txt](https://hieudoanm.github.io/open.version.manager/llms-full.txt): expanded machine-readable project reference
