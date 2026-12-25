@@ -93,6 +93,7 @@ pub fn installed_versions(paths: &OpenVmPaths, tool: &str) -> Vec<String> {
                 .flatten()
                 .filter(|entry| entry.path().is_dir())
                 .filter_map(|entry| entry.file_name().into_string().ok())
+                .filter(|name| !name.starts_with('.'))
                 .collect()
         })
         .unwrap_or_default();
@@ -335,5 +336,16 @@ mod tests {
     #[test]
     fn compares_versions_numerically() {
         assert!(compare_versions("22.10.0", "22.9.0").is_gt());
+    }
+
+    #[test]
+    fn installed_versions_hides_atomic_staging_and_backup_dirs() {
+        let root = std::env::temp_dir().join(format!("ovm-report-hidden-{}", std::process::id()));
+        let paths = OpenVmPaths { root: root.clone() };
+        std::fs::create_dir_all(paths.install_dir("node", "22.0.0")).unwrap();
+        std::fs::create_dir_all(paths.install_dir("node", ".22.0.0.tmp-1")).unwrap();
+        std::fs::create_dir_all(paths.install_dir("node", ".22.0.0.backup-1")).unwrap();
+        assert_eq!(installed_versions(&paths, "node"), vec!["22.0.0"]);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

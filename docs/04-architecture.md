@@ -7,7 +7,7 @@ open.version.manager/
 ├── Cargo.toml              # workspace: members crates/*, pinned deps
 ├── crates/
 │   ├── ovm-core/           # library — all domain logic
-│   └── ovm-cli/            # CLI package: lib (commands/fetch/MCP/TUI) + bin (shim dispatch)
+│   └── ovm-cli/            # CLI package: lib (commands/fetch/cache/MCP/TUI) + bin (shim dispatch)
 ├── packages/landing/       # Next.js static-export marketing site
 ├── assets/                 # branding sources → packages/landing/public
 └── docs/                   # this spec series
@@ -43,9 +43,13 @@ shell ──▶ shim (~/.ovm/shims/node) or argv[0] dispatch
 ├── config.toml        # user defaults ([tools] table)
 ├── installs/<tool>/<version>/bin/…   # versioned installs
 │   └── .ovm-provenance.toml          # source/checksum/installer metadata
-├── shims/<tool>       # PATH shims
+├── installs/<tool>/.<version>.tmp-*  # hidden staged installs during extraction
+├── installs/<tool>/.<version>.backup-* # rollback copies during replacement
+├── shims/<tool>       # PATH shims (`.exe` copies on Windows)
 ├── plugins/*.toml     # custom plugin definitions
-├── cache/             # downloaded archives
+├── cache/             # downloaded runtime archives + metadata
+│   └── corepack/      # Corepack package-manager cache (not pruned as an artifact)
+├── windows-user-path.backup # Windows user PATH backup from `setup --apply-path`
 └── (per-project) ovm.lock
 ```
 
@@ -64,3 +68,7 @@ shell ──▶ shim (~/.ovm/shims/node) or argv[0] dispatch
 - **Shared reports**: CLI JSON, TUI diagnostics, desktop doctor and MCP use the
   same inventory/doctor/outdated report layer instead of divergent formatting
   logic.
+- **Staged activation**: archive installers write hidden sibling staging
+  directories and activate only after executable/provenance verification. A
+  replaced directory is preserved as a hidden rollback copy, and an interrupted
+  replacement is recovered before reinstalling.

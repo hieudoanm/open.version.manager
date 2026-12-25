@@ -1,0 +1,121 @@
+name: CI / Windows Runtime Validation
+
+permissions:
+  contents: read
+
+'on':
+  workflow_dispatch:
+    inputs:
+      node:
+        description: Node.js requirement
+        required: false
+        default: '22'
+      python:
+        description: Python requirement
+        required: false
+        default: '3.13'
+      go:
+        description: Go requirement
+        required: false
+        default: '1.25'
+      java:
+        description: Java requirement
+        required: false
+        default: '21'
+      kotlin:
+        description: Kotlin requirement
+        required: false
+        default: '2'
+      bun:
+        description: Bun requirement
+        required: false
+        default: '1'
+      deno:
+        description: Deno requirement
+        required: false
+        default: '2'
+      rust:
+        description: Rust toolchain
+        required: false
+        default: stable
+
+concurrency:
+  group: ci-windows-runtime-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  runtime-matrix:
+    name: Runtime validation (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    env:
+      OVM_HOME: ${{ github.workspace }}\.ovm-runtime
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2.9.3
+      - name: Build ovm
+        run: cargo build -p ovm-cli
+      - name: Create shims
+        run: ./target/debug/ovm.exe setup
+      - name: Put shims on PATH
+        shell: pwsh
+        run: Add-Content $env:GITHUB_PATH "$env:OVM_HOME\shims"
+      - name: Install runtime matrix
+        run: >-
+          ./target/debug/ovm.exe install
+          node@${{ inputs.node }}
+          python@${{ inputs.python }}
+          go@${{ inputs.go }}
+          java@${{ inputs.java }}
+          kotlin@${{ inputs.kotlin }}
+          bun@${{ inputs.bun }}
+          deno@${{ inputs.deno }}
+          rust@${{ inputs.rust }}
+      - name: Select runtime matrix
+        run: |
+          ./target/debug/ovm.exe use node "${{ inputs.node }}"
+          ./target/debug/ovm.exe use python "${{ inputs.python }}"
+          ./target/debug/ovm.exe use go "${{ inputs.go }}"
+          ./target/debug/ovm.exe use java "${{ inputs.java }}"
+          ./target/debug/ovm.exe use kotlin "${{ inputs.kotlin }}"
+          ./target/debug/ovm.exe use bun "${{ inputs.bun }}"
+          ./target/debug/ovm.exe use deno "${{ inputs.deno }}"
+          ./target/debug/ovm.exe use rust "${{ inputs.rust }}"
+      - name: Validate Node.js and package-manager shims
+        run: |
+          node --version
+          npm --version
+          npx --version
+          corepack --version
+          pnpm --version
+      - name: Validate Python and pip
+        run: |
+          python --version
+          python -m pip --version
+          pip --version
+      - name: Validate Go, Java and Kotlin
+        run: |
+          go version
+          java -version
+          kotlinc -version
+      - name: Validate Bun, Deno and Rust
+        run: |
+          bun --version
+          deno --version
+          rustc --version
+          cargo --version
+          rustfmt --version
+          cargo clippy --version
+      - name: Validate cache commands
+        run: |
+          ./target/debug/ovm.exe cache list
+          ./target/debug/ovm.exe cache verify
+          ./target/debug/ovm.exe doctor

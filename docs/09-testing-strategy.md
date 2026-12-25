@@ -10,9 +10,13 @@
   hermetic via explicit paths, no `OVM_HOME` mutation.
 - **Resolution tests** (`resolve.rs`) cover precedence: project pin beats user
   default; highest satisfying installed version; unpinned error.
-- CLI parsing tests cover shim argv rewriting, mixed install specs and
-  `upgrade tool requirement` parsing. Report tests cover highest-version
-  selection and numeric ordering. MCP tests cover `Content-Length` framing.
+- CLI parsing tests cover shim argv rewriting, mixed install specs, Windows
+  PATH quoting/backup location and `upgrade tool requirement` parsing. Report
+  tests cover highest-version selection, numeric ordering and hiding atomic
+  staging/backup directories. Fetch tests cover staged-install replacement,
+  interrupted-install backup recovery, exact Adoptium version matching and
+  dated Rust nightly resolution. Cache tests cover artifact-only pruning and
+  preservation of Corepack state. MCP tests cover `Content-Length` framing.
   TUI tests use ratatui `TestBackend` plus temp `OVM_HOME` fixtures for search,
   remote filtering, marking/bulk uninstall confirmation and rendering.
 
@@ -34,10 +38,13 @@ cargo test --workspace
 
 ## CI
 
-- `ci-cli.yaml`: fmt + clippy + test on ubuntu (workspace is
-  platform-independent at this stage).
+- `ci-cli.yaml`: fmt + clippy + test on ubuntu and Windows x64, including
+  Windows doctor/plugins/cache smoke coverage.
 - `ci-landing.yaml`: typecheck/lint/test:coverage/build + Pages deploy on
   `master`.
-- `ci-release.yaml`: builds `ovm` binaries per target on dispatch. Windows
-  runtime behavior still requires real-host validation even though the CLI
-  type-checks for `x86_64-pc-windows-msvc`.
+- `ci-release.yaml`: builds `ovm` binaries per target on dispatch for macOS,
+  Linux glibc/musl and Windows x64/ARM64.
+- `ci-windows-runtime.yaml`: manually dispatched real-host validation on
+  `windows-latest` and `windows-11-arm`. It installs and executes Node/npm/
+  npx/Corepack/pnpm, Python/pip, Go, Java, Kotlin, Bun, Deno and Rust
+  components through the generated `.exe` shims.

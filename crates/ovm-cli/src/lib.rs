@@ -1,6 +1,7 @@
 //! OpenVM CLI library — argument handling and command implementations.
 //! `main.rs` is a thin clap wrapper over [`run`].
 
+pub mod cache;
 pub mod fetch;
 pub mod mcp;
 pub mod report;
@@ -75,6 +76,32 @@ pub enum ComponentCommands {
     },
 }
 
+#[derive(Subcommand)]
+pub enum CacheCommands {
+    /// List cached artifacts and metadata
+    List,
+    /// Verify cached artifacts against install provenance checksums
+    Verify,
+    /// Remove runtime archives and refreshable metadata (preserves the Corepack cache)
+    Clean {
+        /// Actually delete files (otherwise only print the plan)
+        #[arg(long)]
+        yes: bool,
+        /// Print the plan without deleting anything
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Remove runtime archives not referenced by installed provenance
+    Prune {
+        /// Actually delete files (otherwise only print the plan)
+        #[arg(long)]
+        yes: bool,
+        /// Print the plan without deleting anything
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+
 pub fn run_from_args(args: Vec<OsString>) -> ExitCode {
     let args = shim_invocation(&args).unwrap_or(args);
     let cli = Cli::parse_from(args);
@@ -83,8 +110,15 @@ pub fn run_from_args(args: Vec<OsString>) -> ExitCode {
 
 #[derive(Subcommand)]
 pub enum Commands {
-    /// Create shims and print the PATH setup line
-    Setup,
+    /// Create shims and print or manage PATH setup
+    Setup {
+        /// Windows only: back up and prepend the shims directory to the user PATH
+        #[arg(long, conflicts_with = "restore_path")]
+        apply_path: bool,
+        /// Windows only: restore the user PATH saved by --apply-path
+        #[arg(long)]
+        restore_path: bool,
+    },
     /// Install versions: `ovm install node@22 python@3.13` or `ovm install node 22`
     #[command(alias = "i")]
     Install {
@@ -152,6 +186,11 @@ pub enum Commands {
         /// Resolve and print the upgrade plan without downloading
         #[arg(long)]
         dry_run: bool,
+    },
+    /// Inspect, verify, clean and prune the download cache
+    Cache {
+        #[command(subcommand)]
+        action: CacheCommands,
     },
     /// Remove installed versions not referenced by the current project or user config
     Prune {
@@ -272,18 +311,7 @@ fn parse_install_specs(args: &[String]) -> Result<Vec<(String, String)>, String>
 }
 
 fn installed_versions(paths: &OpenVmPaths, tool: &str) -> Vec<String> {
-    let dir = paths.installs_dir().join(tool);
-    let mut versions: Vec<String> = std::fs::read_dir(&dir)
-        .map(|entries| {
-            entries
-                .flatten()
-                .filter(|entry| entry.path().is_dir())
-                .filter_map(|entry| entry.file_name().into_string().ok())
-                .collect()
-        })
-        .unwrap_or_default();
-    versions.sort();
-    versions
+    report::installed_versions(paths, tool)
 }
 
 fn registry(paths: &OpenVmPaths) -> Result<Registry, ovm_core::plugin::PluginError> {
@@ -348,7 +376,10 @@ pub fn run(cli: Cli) -> ExitCode {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let json = cli.json;
     match cli.command {
-        Commands::Setup => cmd_setup(&paths),
+        Commands::Setup {
+            apply_path,
+            restore_path,
+        } => cmd_setup(&paths, apply_path, restore_path),
         Commands::Install { specs, dry_run } => cmd_install(&paths, &cwd, &specs, dry_run),
         Commands::Use {
             tool,
@@ -370,6 +401,7 @@ pub fn run(cli: Cli) -> ExitCode {
             all,
             dry_run,
         } => cmd_upgrade(&paths, &cwd, &tools, all, dry_run),
+        Commands::Cache { action } => cmd_cache(&paths, action, json),
         Commands::Prune { yes, dry_run } => cmd_prune(&paths, &cwd, yes, dry_run),
         Commands::Sync { dry_run } => cmd_sync(&paths, &cwd, dry_run),
         Commands::Component { action } => cmd_component(&paths, &cwd, action),
@@ -397,7 +429,7 @@ fn path_setup_line(shims: &Path) -> String {
     }
 }
 
-fn cmd_setup(paths: &OpenVmPaths) -> ExitCode {
+fn cmd_setup(paths: &OpenVmPaths, apply_path: bool, restore_path: bool) -> ExitCode {
     let registry = match registry(paths) {
         Ok(registry) => registry,
         Err(error) => {
@@ -408,6 +440,36 @@ fn cmd_setup(paths: &OpenVmPaths) -> ExitCode {
     match fetch::ensure_shims(paths, &all_shim_executables(&registry)) {
         Ok(()) => {
             println!("created shims in {}", paths.shims_dir().display());
+            if restore_path {
+                return match restore_windows_user_path(paths) {
+                    Ok(()) => {
+                        println!("restored user PATH from backup; restart the shell to use it");
+                        ExitCode::SUCCESS
+                    }
+                    Err(error) => {
+                        eprintln!("ovm: failed to restore user PATH: {error}");
+                        ExitCode::FAILURE
+                    }
+                };
+            }
+            if apply_path {
+                return match apply_windows_user_path(paths) {
+                    Ok(changed) => {
+                        if changed {
+                            println!(
+                                "prepended shims to the user PATH; restart the shell to use it"
+                            );
+                        } else {
+                            println!("shims are already present in the user PATH");
+                        }
+                        ExitCode::SUCCESS
+                    }
+                    Err(error) => {
+                        eprintln!("ovm: failed to update user PATH: {error}");
+                        ExitCode::FAILURE
+                    }
+                };
+            }
             if cfg!(windows) {
                 println!(
                     "add {} to your user PATH; for the current PowerShell session:",
@@ -421,6 +483,189 @@ fn cmd_setup(paths: &OpenVmPaths) -> ExitCode {
         }
         Err(error) => {
             eprintln!("ovm: failed to create shims: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn windows_path_backup_file(paths: &OpenVmPaths) -> PathBuf {
+    paths.root.join("windows-user-path.backup")
+}
+
+fn powershell_single_quoted(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "''"))
+}
+
+fn run_powershell(script: &str) -> Result<String, String> {
+    let output = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .output()
+        .map_err(|error| format!("failed to start powershell: {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "powershell failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .trim_end_matches(['\r', '\n'])
+        .to_string())
+}
+
+fn read_windows_user_path() -> Result<String, String> {
+    run_powershell("[Environment]::GetEnvironmentVariable('Path','User')")
+}
+
+fn write_windows_user_path(path: &str) -> Result<(), String> {
+    let value = powershell_single_quoted(path);
+    run_powershell(&format!(
+        "[Environment]::SetEnvironmentVariable('Path',{value},'User')"
+    ))
+    .map(|_| ())
+}
+
+fn apply_windows_user_path(paths: &OpenVmPaths) -> Result<bool, String> {
+    if !cfg!(windows) {
+        return Err("--apply-path is only supported on Windows".to_string());
+    }
+    let current = read_windows_user_path()?;
+    let backup = windows_path_backup_file(paths);
+    if !backup.exists() {
+        if let Some(parent) = backup.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("failed to create PATH backup directory: {error}"))?;
+        }
+        std::fs::write(&backup, &current)
+            .map_err(|error| format!("failed to write PATH backup: {error}"))?;
+    }
+    let shims = paths.shims_dir().display().to_string();
+    if current
+        .split(';')
+        .any(|part| part.eq_ignore_ascii_case(&shims))
+    {
+        return Ok(false);
+    }
+    let updated = if current.is_empty() {
+        shims
+    } else {
+        format!("{shims};{current}")
+    };
+    write_windows_user_path(&updated)?;
+    Ok(true)
+}
+
+fn restore_windows_user_path(paths: &OpenVmPaths) -> Result<(), String> {
+    if !cfg!(windows) {
+        return Err("--restore-path is only supported on Windows".to_string());
+    }
+    let backup = windows_path_backup_file(paths);
+    let original = std::fs::read_to_string(&backup)
+        .map_err(|error| format!("failed to read PATH backup {}: {error}", backup.display()))?;
+    write_windows_user_path(&original)
+}
+
+fn cmd_cache(paths: &OpenVmPaths, action: CacheCommands, json: bool) -> ExitCode {
+    match action {
+        CacheCommands::List => {
+            let entries = cache::entries(paths);
+            if json {
+                return match report::print_json(&entries) {
+                    Ok(()) => ExitCode::SUCCESS,
+                    Err(error) => {
+                        eprintln!("ovm: failed to encode JSON: {error}");
+                        ExitCode::FAILURE
+                    }
+                };
+            }
+            if entries.is_empty() {
+                println!("cache is empty");
+                return ExitCode::SUCCESS;
+            }
+            let total: u64 = entries.iter().map(|entry| entry.size).sum();
+            for entry in &entries {
+                let reference = if entry.referenced {
+                    "referenced"
+                } else {
+                    "unreferenced"
+                };
+                println!(
+                    "{}  {:>10}  {}  {}",
+                    entry.kind,
+                    entry.size,
+                    reference,
+                    entry.path.display()
+                );
+            }
+            println!("total: {total} bytes");
+            ExitCode::SUCCESS
+        }
+        CacheCommands::Verify => {
+            let report = cache::verify(paths);
+            if json {
+                let healthy = report.healthy();
+                if let Err(error) = report::print_json(&report) {
+                    eprintln!("ovm: failed to encode JSON: {error}");
+                    return ExitCode::FAILURE;
+                }
+                return if healthy {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::FAILURE
+                };
+            }
+            if report.results.is_empty() {
+                println!("no checksum-backed cached artifacts are referenced by installs");
+            } else {
+                for result in &report.results {
+                    let detail = result
+                        .detail
+                        .as_deref()
+                        .map(|detail| format!(" ({detail})"))
+                        .unwrap_or_default();
+                    println!(
+                        "{}  {}  {}@{}{}",
+                        result.status, result.artifact, result.tool, result.version, detail
+                    );
+                }
+            }
+            println!(
+                "verified: {} ok, {} missing, {} corrupt",
+                report.ok, report.missing, report.corrupt
+            );
+            if report.healthy() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        CacheCommands::Clean { yes, dry_run } => {
+            cmd_cache_remove(cache::clean_plan(paths), yes, dry_run, "clean")
+        }
+        CacheCommands::Prune { yes, dry_run } => {
+            cmd_cache_remove(cache::prune_plan(paths), yes, dry_run, "prune")
+        }
+    }
+}
+
+fn cmd_cache_remove(files: Vec<PathBuf>, yes: bool, dry_run: bool, action: &str) -> ExitCode {
+    if files.is_empty() {
+        println!("cache {action}: nothing to remove");
+        return ExitCode::SUCCESS;
+    }
+    if dry_run || !yes {
+        for file in &files {
+            println!("would remove {}", file.display());
+        }
+        println!("rerun with `ovm cache {action} --yes` to delete these files");
+        return ExitCode::SUCCESS;
+    }
+    match cache::remove_files(&files) {
+        Ok(()) => {
+            println!("cache {action}: removed {} files", files.len());
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("ovm: cache {action} failed: {error}");
             ExitCode::FAILURE
         }
     }
@@ -1729,6 +1974,25 @@ mod tests {
         assert_eq!(
             lock_target_tools(&project, &Registry::builtin(), &[]),
             vec!["node".to_string()]
+        );
+    }
+
+    #[test]
+    fn powershell_single_quoted_escapes_quotes() {
+        assert_eq!(
+            powershell_single_quoted(r"C:\Users\O'Hara\.ovm\shims"),
+            r"'C:\Users\O''Hara\.ovm\shims'"
+        );
+    }
+
+    #[test]
+    fn windows_path_backup_is_inside_ovm_home() {
+        let paths = OpenVmPaths {
+            root: PathBuf::from(r"C:\ovm-home"),
+        };
+        assert_eq!(
+            windows_path_backup_file(&paths),
+            PathBuf::from(r"C:\ovm-home").join("windows-user-path.backup")
         );
     }
 

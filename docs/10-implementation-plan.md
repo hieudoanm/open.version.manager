@@ -16,16 +16,19 @@
 - Done: checksum/source provenance recorded into `ovm.lock`, exact `ovm sync`,
   `outdated`/`upgrade`/`prune`, Rust component management, parallel bulk
   install/upgrade operations and machine-readable output
+- Done: verified staging/rollback installation, cache management, exact Java
+  update resolution, Linux ARM64/musl and Windows ARM64 release targets, and
+  real-host Windows validation workflows
 - Remaining: generic plugin fetchers per `PluginKind` (archive, source command
-  runner), generic version listing via `versions_url`, complete upstream
-  signature verification and real Windows host validation
+  runner), generic version listing via `versions_url` and complete upstream
+  signature verification
 
 ## Phase 3 — ecosystem
 
 - `.tool-versions` write support (`--asdf` flag on `use`)
 - `ovm env`/`ovm exec` shell integration helpers (`eval "$(ovm env)"`)
-- Windows host validation (initial `.exe` shim/archive/target support is in;
-  runtime layouts still need real-machine testing)
+- Windows validation hardening beyond the manually dispatched runtime matrix
+  (initial `.exe` shim/archive/target support and CI workflows are in)
 - Done: MCP server exposing inventory, current, install, sync, outdated and
   doctor tools over stdio
 

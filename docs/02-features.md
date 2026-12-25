@@ -4,7 +4,7 @@
 
 | Command | Description |
 | ------- | ----------- |
-| `ovm setup` | Create runtime shims and print the PATH setup line |
+| `ovm setup [--apply-path\|--restore-path]` | Create runtime shims and print the PATH setup line; on Windows optionally back up, apply or restore the user PATH |
 | `ovm install <tool>@<ver>… [--dry-run]` | Resolve and install versions; independent installs run in parallel |
 | `ovm use <tool> [ver] [--path]` | Write user default or project pin; bare form reads project files |
 | `ovm uninstall <tool> <ver>…` | Remove one or more installed versions |
@@ -16,6 +16,10 @@
 | `ovm upgrade <tool> [req]` | Install the newest version compatible with the selected requirement |
 | `ovm upgrade --all` | Upgrade every pinned or installed tool |
 | `ovm prune [--dry-run] [--yes]` | Remove versions not referenced by the current project, user defaults or aliases; dry-run unless `--yes` is explicit |
+| `ovm cache list` | Show cached artifacts and metadata, size and provenance references |
+| `ovm cache verify` | Verify checksum-backed cached artifacts against install provenance |
+| `ovm cache clean [--yes]` | Remove runtime archives and refreshable metadata after explicit confirmation; preserves Corepack state |
+| `ovm cache prune [--yes]` | Remove runtime archives not referenced by any installed provenance after explicit confirmation |
 | `ovm lock [tools…]` | Write `ovm.lock` with resolved versions and available provenance |
 | `ovm sync [--dry-run]` | Install exact versions from `ovm.lock` and fail on checksum/source mismatch |
 | `ovm component list [toolchain]` | List Rust components |
@@ -44,12 +48,13 @@
 - Python 3: `python-build-standalone` install-only archives + GitHub asset
   SHA-256 digest verification
 - Rust: OVM-local `rustup` bootstrap and toolchain installation; `stable`,
-  `beta`, `nightly` and numeric toolchains are supported. New installs request
-  the `rustfmt` and `clippy` components; components can be managed explicitly
-  with `ovm component`.
+  `beta`, `nightly`, dated channels such as `nightly-2024-01-01` and numeric
+  toolchains are supported. New installs request the `rustfmt` and `clippy`
+  components; components can be managed explicitly with `ovm component`.
 - Java: Adoptium (Temurin) JDK archives via the Adoptium API with SHA-256
-  verification; feature versions such as `java@21` resolve to the latest
-  build in that feature release
+  verification. Feature requirements such as `java@21` resolve to the newest
+  exact OpenJDK update in that feature line (for example `21.0.13.1`), and
+  exact updates can be pinned directly.
 - Kotlin: `kotlin-compiler` archives from JetBrains GitHub releases with
   SHA-256 digest verification
 - Bun: single-binary `bun-<os>-<arch>.zip` archives from oven-sh/bun GitHub
@@ -63,12 +68,33 @@
 - Swift: registered for pins and `ovm plugins`, but `ovm install swift` is
   unsupported — Swift toolchains are managed by swiftly
 
-Windows support is initial and experimental: the CLI cross-compiles for
-`x86_64-pc-windows-msvc`, shims are copied as `.exe` files, Windows target
-triples are recognized, and zip-based runtimes use native zip extraction.
-Python uses the Windows `python.exe`/`Scripts` layout and `.cmd`/`.bat`
-launchers are invoked through `cmd.exe`. Runtime behavior still needs
-validation on real Windows machines.
+## Platform matrix
+
+OVM CLI release assets cover macOS x64/ARM64, Linux x64/ARM64 with glibc or
+musl, and Windows x64/ARM64. Runtime availability is upstream-dependent:
+
+| Runtime | musl Linux notes | Windows ARM64 notes |
+| ------- | ---------------- | ------------------- |
+| Node.js | Official musl archives are not published; OVM fails with an explicit unsupported-target error | Official archives are used when upstream publishes the requested version |
+| Python | `python-build-standalone` x86_64 musl archives are supported; aarch64 musl is explicitly unsupported | Supported for versions with upstream ARM64 archives |
+| Go | Archives are libc-independent for normal use | Supported upstream |
+| Rust | rustup `*-unknown-linux-musl` targets are selected automatically | rustup `aarch64-pc-windows-msvc` is selected automatically |
+| Java | Adoptium Alpine/musl packages are selected automatically where published | Supported for feature/update combinations published by Adoptium (currently strongest for Java 21+) |
+| Kotlin | JVM archive is platform-neutral but needs a compatible Java runtime | JVM archive is platform-neutral but needs a compatible Java runtime |
+| Bun | `*-musl` archives are selected where published | Native ARM64 archives are used for versions that publish them; older versions fail explicitly |
+| Deno | musl target names are used where upstream publishes them; otherwise the missing-archive error is explicit | Native ARM64 archives are used where upstream publishes them |
+| Ruby | Source builds can work with a musl C toolchain | Unsupported because `ruby-build` requires a Unix-like build environment |
+
+Windows support is initial and experimental but now has real-host coverage:
+the CLI builds and runs quality gates for `x86_64-pc-windows-msvc`, release
+assets also target `aarch64-pc-windows-msvc`, shims are copied as `.exe` files,
+and zip-based runtimes use native zip extraction. Python uses the Windows
+`python.exe`/`Scripts` layout and `.cmd`/`.bat` launchers are invoked through
+`cmd.exe`. `ovm setup --apply-path` saves the existing user PATH in
+`$OVM_HOME/windows-user-path.backup` before prepending the shims directory;
+`ovm setup --restore-path` restores that backup. `ci-windows-runtime.yaml` is
+a manually dispatched validation matrix on Windows x64 and ARM64 covering
+Node/npm/npx/Corepack, Python/pip, Go, Java, Kotlin, Bun, Deno and Rust.
 
 ## Resolution
 
@@ -122,6 +148,30 @@ doctor view backed by the same diagnostic report as the CLI/TUI.
 - Resolution performs no network access and no rc-file writes
 - `ovm bench` measures local resolution latency (`min`, mean, `p50`, `p95`,
   `max`) and exits nonzero when the mean exceeds 10ms
+
+## Atomic installation and rollback
+
+Archive-based installers extract into a hidden sibling staging directory such
+as `installs/node/.22.14.0.tmp-<pid>`. The runtime executable and provenance
+metadata are verified before activation; resolution filters hidden staging and
+backup names. When replacing a corrupt existing directory, the old directory is
+moved aside first and restored if activation fails. If a process is interrupted
+in the small replacement window, the next install recovers the preserved backup
+before downloading again. Directory replacement cannot be one atomic rename on
+any supported platform, but incomplete extraction is never visible as a
+version. Rust's external rustup toolchain store is delegated to rustup, while
+OVM's marker/provenance directory uses the same staging workflow.
+
+## Cache management
+
+`ovm cache list` reports artifact/metadata size and whether an archive is still
+referenced by installed provenance. `ovm cache verify` recomputes SHA-256 for
+checksum-backed artifacts and exits nonzero when a referenced artifact is
+missing or corrupt. `ovm cache clean` covers runtime archives and refreshable
+metadata; `ovm cache prune` covers only unreferenced runtime archives. Both are
+plan-only unless `--yes` is passed. Neither removes `$OVM_HOME/cache/corepack`,
+because that directory is Corepack's package-manager cache rather than an OVM
+runtime archive.
 
 ## Lockfile and provenance
 

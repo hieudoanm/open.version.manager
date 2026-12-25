@@ -15,8 +15,9 @@ static-export landing site.
   `plugin` (builtin + TOML custom plugin registry), `resolve` (project → user
   resolution), `lockfile` (`ovm.lock`). Own `AGENTS.md`.
 - `crates/ovm-cli/` — `ovm-cli` package: `src/lib.rs` clap command
-  implementations, `src/report.rs` shared inventory/doctor/outdated data,
-  `src/mcp.rs` stdio MCP server, `src/tui/` ratatui terminal UI, `src/fetch.rs` runtime
+  implementations, `src/cache.rs` cache management, `src/report.rs` shared
+  inventory/doctor/outdated data, `src/mcp.rs` stdio MCP server,
+  `src/tui/` ratatui terminal UI, `src/fetch.rs` runtime
   download/install/execution backends
   (Node.js, Go, Python 3, Rust, Java, Kotlin, Bun, Deno, Ruby), `src/main.rs`
   thin binary + shim dispatch
@@ -31,9 +32,10 @@ static-export landing site.
 - `assets/` — canonical branding SVGs (`PiStack` glyph) + generated PNGs;
   `packages/landing/public/` is generated output, never hand-edit.
 - `docs/` — numbered spec series `00-overview` … `12-operations`.
-- `.github/workflows/` — `ci-cli.yaml` (CLI gate), `ci-desktop.yaml` (desktop
-  gate), `ci-landing.yaml` (landing + Pages deploy), `ci-release.yaml`
-  (binary/DMG releases).
+- `.github/workflows/` — `ci-cli.yaml` (CLI gate incl. Windows quality),
+  `ci-desktop.yaml` (desktop gate), `ci-landing.yaml` (landing + Pages deploy),
+  `ci-release.yaml` (binary/DMG releases), `ci-windows-runtime.yaml` (manual
+  real-host Windows runtime matrix).
 - `scripts/` — reserved for install/release helpers.
 
 ## Commands

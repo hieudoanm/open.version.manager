@@ -13,6 +13,8 @@ ovm doctor                 # resolved paths, shims + plugin count
 ovm doctor --json           # machine-readable diagnostics
 ovm outdated                # lifecycle status for pinned/installed tools
 ovm bench node              # shim latency benchmark
+ovm cache list              # cached artifacts/metadata and reference state
+ovm cache verify            # checksum-verify referenced cached artifacts
 ls ~/.ovm/installs          # installed tool versions
 cat ~/.ovm/config.toml      # user defaults
 cat ovm.lock                # project lockfile
@@ -28,7 +30,8 @@ cat ~/.ovm/installs/node/*/.ovm-provenance.toml  # install provenance
 | `not installed` on exec  | `ovm install <tool>@<resolved-version>`                          |
 | state in wrong place     | `OVM_HOME` env override; `ovm doctor` shows the root in use      |
 | missing rustfmt/clippy   | `ovm component add rustfmt clippy --toolchain <version>`         |
-| corrupt/partial install  | reinstall the exact version; `.ovm-provenance.toml` records source/checksum metadata |
+| corrupt/partial install  | reinstall the exact version; staged activation keeps incomplete extraction hidden, preserves the replaced directory during activation and recovers interrupted backups |
+| stale/corrupt cache      | `ovm cache verify`, then `ovm cache prune --yes` or `ovm cache clean --yes` after reviewing the plan |
 | offline/corporate mirror | use `OVM_OFFLINE=1` with a warmed metadata/artifact cache for direct archive runtimes or `OVM_MIRROR=<origin>`   |
 
 ## Lifecycle operations
@@ -39,6 +42,9 @@ ovm upgrade node 22 --dry-run
 ovm upgrade --all
 ovm prune --dry-run
 ovm prune --yes              # destructive; review the dry-run first
+ovm cache prune --dry-run
+ovm cache prune --yes        # deletes unreferenced runtime archives
+ovm cache clean --yes        # deletes runtime archives + refreshable metadata
 ovm lock
 ovm sync
 ```

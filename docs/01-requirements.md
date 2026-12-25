@@ -25,6 +25,12 @@
   `rust-analyzer`) through the OVM-local rustup installation
 - FR-14 Mirror/offline operation for direct archive downloads, explicit
   checksum-verified self-update, shim benchmark and stdio MCP integration
+- FR-15 Verified staging installation with rollback recovery for interrupted
+  or failed replacements
+- FR-16 Cache inspection, checksum verification, cleaning and pruning commands
+- FR-17 Exact Java update resolution and dated Rust nightly toolchain support
+- FR-18 Windows user-PATH backup/apply/restore workflow and release targets
+  for Linux ARM64/musl and Windows ARM64
 
 ## Non-functional
 
@@ -36,8 +42,9 @@
   write `.ovm.toml`/`ovm.lock`, and explicit `self-update` replaces the CLI
   binary after verification
 - NFR-5 Cross-platform CLI: macOS and Linux fully supported; Windows uses
-  copied `.exe` shims and initial runtime/archive support with documented
-  validation gaps
+  copied `.exe` shims and initial runtime/archive support. Windows x64/ARM64
+  smoke and manually dispatched runtime matrices provide real-host validation,
+  but support remains experimental.
 - NFR-6 MIT licensed, Conventional Commits, CI green on master
 
 ## Constraints

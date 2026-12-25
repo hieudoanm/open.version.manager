@@ -10,9 +10,10 @@ from a single fast CLI.
 ## What it does
 
 - `ovm install node@22 python@3.13` — install checksum-verified Node.js,
-  Python 3, Go, Rust, Java, Kotlin, Bun, Deno and Ruby toolchains (Swift is
-  registered but delegates to swiftly); Node installs include Corepack-backed
-  `pnpm` and `yarn` shims
+  Python 3, Go, Rust, Java, Kotlin, Bun, Deno and Ruby toolchains through
+  verified staging directories with rollback recovery (Swift is registered but
+  delegates to swiftly); Node installs include Corepack-backed `pnpm` and
+  `yarn` shims
 - `ovm use node@22` / `ovm use --path node@22` — set global defaults or pin
   per-project in `.ovm.toml`; `.tool-versions` and runtime version files are
   also read
@@ -22,6 +23,8 @@ from a single fast CLI.
   installs and upgrades can run independent jobs in parallel
 - `ovm lock` records versions plus checksum/source provenance when available;
   `ovm sync` installs exact locked versions and fails on provenance mismatch
+- `ovm cache list|verify|clean|prune` inspects, validates and reclaims the
+  download cache while preserving Corepack package-manager state
 - `ovm list --json`, `ovm doctor --json` and related commands provide
   machine-readable output for scripts and editors
 - `ovm tui` opens a ratatui terminal UI with remote-version browsing, filtering,
@@ -35,9 +38,10 @@ from a single fast CLI.
   `ovm self-update` installs checksum-verified release binaries and retains the
   previous binary for rollback
 - `ovm bench` measures shim resolution latency against the sub-10ms target
-- Single static CLI binary for macOS, Linux and Windows. Windows runtime
-  installation support is initial/experimental; OVM Desktop is packaged as a
-  macOS `.app` distributed in per-architecture DMGs
+- Single static CLI binary for macOS x64/ARM64, Linux x64/ARM64 (glibc and
+  musl) and Windows x64/ARM64. Windows runtime installation support is
+  initial/experimental; OVM Desktop is packaged as a macOS `.app` distributed
+  in per-architecture DMGs
 
 ## Repository layout
 
@@ -80,6 +84,9 @@ Useful operational commands:
 ```sh
 ovm list --json
 ovm doctor --json
+ovm cache list --json
+ovm cache verify
+ovm cache prune --dry-run
 ovm component add rustfmt clippy --toolchain stable
 ovm uninstall node@20.18.1 python@3.11.9   # bulk removal
 ovm prune --dry-run                        # review before `--yes`

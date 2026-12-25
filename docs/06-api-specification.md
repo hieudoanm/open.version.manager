@@ -16,15 +16,22 @@ See `docs/02-features.md` for the command table. Contract details:
 - `ovm use --path` merges into an existing `.ovm.toml` `[tools]` table without
   clobbering other keys.
 - All commands honor `OVM_HOME`; `ovm doctor` prints the resolved paths.
-- `list`, `ls-remote`, `current`, `which`, `doctor`, `outdated`, `plugins` and
-  `bench` honor the global `--json` flag. JSON schema is additive: consumers
-  should ignore unknown fields.
+- `list`, `ls-remote`, `current`, `which`, `doctor`, `outdated`, `plugins`,
+  `bench` and cache inspection/verification honor the global `--json` flag.
+  JSON schema is additive: consumers should ignore unknown fields.
 - `ovm upgrade` accepts `tool`, `tool@requirement` or `tool requirement`.
   `--all` selects pinned/installed tools; independent installs execute in
   parallel and failures are summarized after all jobs finish.
 - `ovm sync` reads `ovm.lock` in the current directory only. Locked checksums
   and source URLs are compared with `.ovm-provenance.toml`; mismatch is an
   error even if the runtime is already present.
+- Archive installers stage into hidden sibling directories, verify executables
+  and provenance before activation, and recover preserved backups if a process
+  is interrupted during replacement.
+- `ovm cache list` and `ovm cache verify` provide machine-readable output with
+  `--json`; `clean` and `prune` are plan-only unless `--yes` is passed.
+- On Windows, `ovm setup --apply-path` writes `$OVM_HOME/windows-user-path.backup`
+  before updating the user PATH; `--restore-path` writes the backup back.
 - `OVM_MIRROR` rewrites download origins while preserving paths;
   `OVM_OFFLINE=1` forbids uncached downloads.
 - Exit codes: `0` success, `1` usage/resolution/exec failure.

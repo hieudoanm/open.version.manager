@@ -13,12 +13,16 @@ Prebuilt binaries are attached to each
 
 ### CLI
 
-| Platform            | Asset                            |
-| ------------------- | -------------------------------- |
-| Linux x86_64        | `ovm-x86_64-unknown-linux-gnu`   |
-| macOS Apple Silicon | `ovm-aarch64-apple-darwin`       |
-| macOS Intel         | `ovm-x86_64-apple-darwin`        |
-| Windows x86_64      | `ovm-x86_64-pc-windows-msvc.exe` |
+| Platform              | Asset                                  |
+| --------------------- | -------------------------------------- |
+| Linux x86_64 glibc    | `ovm-x86_64-unknown-linux-gnu`         |
+| Linux x86_64 musl     | `ovm-x86_64-unknown-linux-musl`        |
+| Linux ARM64 glibc     | `ovm-aarch64-unknown-linux-gnu`        |
+| Linux ARM64 musl      | `ovm-aarch64-unknown-linux-musl`       |
+| macOS Apple Silicon   | `ovm-aarch64-apple-darwin`             |
+| macOS Intel           | `ovm-x86_64-apple-darwin`              |
+| Windows x86_64        | `ovm-x86_64-pc-windows-msvc.exe`       |
+| Windows ARM64         | `ovm-aarch64-pc-windows-msvc.exe`      |
 
 ### OVM Desktop
 
@@ -50,6 +54,9 @@ Then add the shim directory to PATH once:
 export PATH="$HOME/.ovm/shims:$PATH"
 ```
 
+On Windows, `ovm setup --apply-path` can back up and update the user PATH, and
+`ovm setup --restore-path` restores the backup.
+
 ## Quick start
 
 ```sh
@@ -69,6 +76,8 @@ Useful operational commands:
 ```sh
 ovm upgrade node 22        # upgrade within a requirement
 ovm prune --dry-run        # review unreferenced versions
+ovm cache verify           # validate cached runtime archives
+ovm cache prune --dry-run  # review unreferenced archive cleanup
 ovm component add rustfmt clippy
 ovm bench node             # shim resolution latency
 ovm mcp                    # stdio MCP server

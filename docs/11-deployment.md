@@ -9,12 +9,15 @@
 
 ## Releases
 
-- `ci-release.yaml` (workflow_dispatch) cross-compiles the `ovm` CLI for
-  `x86_64-unknown-linux-gnu`, `aarch64-apple-darwin`, `x86_64-apple-darwin`,
-  `x86_64-pc-windows-msvc`, plus ad-hoc-signed `OVM Desktop.app` bundles
-  packaged as per-architecture DMGs for both macOS targets, and attaches
-  binaries/images + checksums to a GitHub release (see `RELEASE.md` for asset
-  names).
+- `ci-release.yaml` (workflow_dispatch) builds the `ovm` CLI for
+  `x86_64-unknown-linux-gnu`, `x86_64-unknown-linux-musl`,
+  `aarch64-unknown-linux-gnu`, `aarch64-unknown-linux-musl`,
+  `aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-pc-windows-msvc` and
+  `aarch64-pc-windows-msvc`, plus ad-hoc-signed `OVM Desktop.app` bundles
+  packaged as per-architecture DMGs for both macOS targets. Linux ARM64 and
+  Windows ARM64 use native ARM runners; musl builds install the musl linker.
+  The workflow attaches binaries/images + checksums to a GitHub release (see
+  `RELEASE.md` for asset names).
 - Users install the CLI via `cargo install --path crates/ovm-cli --bin ovm` or
   `scripts/install.sh`; on macOS the installer also mounts the desktop DMG and
   installs `OVM Desktop.app` under `/Applications` or `~/Applications`. State

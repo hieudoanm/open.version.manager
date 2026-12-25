@@ -29,8 +29,9 @@ runtime means another tool to learn.
 - No cloud sync, accounts or telemetry
 - No automatic tool building from arbitrary source beyond plugin-defined
   commands
-- No Windows service integration or shell-hook automation beyond PATH shims;
-  Windows runtime support is initial/experimental rather than fully validated
+- No Windows service integration or shell-hook automation beyond explicit PATH
+  setup/restore commands; Windows runtime support remains initial/experimental
+  even though real-host validation workflows now exist
 
 ## Success criteria
 

@@ -2,10 +2,12 @@
 
 The **OVM** command-line interface — a dev tool and runtime version manager.
 `src/lib.rs` implements the command surface over `ovm-core`; `src/fetch.rs`
-contains runtime downloaders, provenance, shim creation and execution;
-`src/report.rs` contains shared machine-readable inventory/diagnostics;
-`src/mcp.rs` implements the stdio MCP server; `src/tui/` implements the ratatui
-UI. `src/main.rs` is a thin binary that handles shim dispatch (when the
+contains runtime downloaders, staged installation/rollback, provenance, shim
+creation and execution; `src/cache.rs` implements cache inspection,
+verification, cleaning and pruning; `src/report.rs` contains shared
+machine-readable inventory/diagnostics; `src/mcp.rs` implements the stdio MCP
+server; `src/tui/` implements the ratatui UI. `src/main.rs` is a thin binary
+that handles shim dispatch (when the
 executable name matches a tool like `node`, argv is rewritten to
 `ovm shim node …`).
 
@@ -13,6 +15,8 @@ executable name matches a tool like `node`, argv is rewritten to
 
 ```bash
 ovm setup                         # create shims and print PATH setup
+ovm setup --apply-path            # Windows: backup + prepend user PATH
+ovm setup --restore-path          # Windows: restore saved user PATH
 ovm install node@22 python@3.13   # or: ovm install node 22 python 3.13
 ovm install go 1.23 rust stable   # independent installs run in parallel
 ovm use node 22 [--path]          # global default or project pin (.ovm.toml)
@@ -24,6 +28,10 @@ ovm ls-remote node [--json]       # remote versions
 ovm outdated [tools…] [--json]    # compatible updates
 ovm upgrade node 22 [--dry-run]   # or: ovm upgrade --all
 ovm prune --dry-run               # destructive only with --yes
+ovm cache list [--json]           # inspect artifact/metadata cache
+ovm cache verify [--json]         # verify checksum-backed cached artifacts
+ovm cache prune --dry-run         # destructive only with --yes
+ovm cache clean --dry-run         # destructive only with --yes
 ovm lock [tools…]                 # write ovm.lock with available provenance
 ovm sync [--dry-run]              # install exact locked versions
 ovm component add rustfmt clippy  # manage Rust components
@@ -46,8 +54,8 @@ Hidden plumbing: `ovm shim <tool> [args…]`.
 
 `OVM_MIRROR` rewrites download origins while preserving paths, and
 `OVM_OFFLINE=1` forbids uncached metadata/archive downloads. Windows runtime
-support is initial and experimental; see `docs/02-features.md` for current
-limitations.
+support is initial and experimental. Linux musl, Linux ARM64 and Windows ARM64
+release/runtime target behavior is documented in `docs/02-features.md`.
 
 ## Build
 

@@ -7,7 +7,7 @@
 
 - `src/lib.rs` — `ovm_cli` library: `Cli`/`Commands` clap definitions and all
   command implementations (`setup`, `install`, `use`, `uninstall`, `alias`, `unalias`,
-  `list`, `ls-remote`, `outdated`, `upgrade`, `prune`, `sync`, `component`,
+  `list`, `ls-remote`, `outdated`, `upgrade`, `prune`, `cache`, `sync`, `component`,
   `bench`, `mcp`, `self-update`, `current`, `lock`, `which`, `plugins`,
   `doctor`, `tui`, plus hidden `shim` plumbing). `parse_spec()` splits `tool@version`; alternating
   `tool version` pairs are accepted for nvm-compatible invocations.
@@ -18,13 +18,16 @@
   release binaries) and Ruby (`ruby-build` source compile via
   `RUBY_BUILD_DEFINITIONS`). Swift is registered but refuses install — toolchains
   belong to swiftly. Archives
-  are extracted into `installs/<tool>/<version>` and SHA-256-verified where the
-  upstream publishes a digest. Successful installs write
+  are extracted into hidden staging siblings of `installs/<tool>/<version>`,
+  SHA-256-verified where the upstream publishes a digest, checked for expected
+  executables and then activated with rollback preservation. Successful installs write
   `.ovm-provenance.toml`; `OVM_MIRROR` rewrites download origins and
   `OVM_OFFLINE=1` reuses warmed metadata/artifact caches for direct archive
   runtimes while failing closed otherwise. This module also owns shim creation
   and process execution, including rustup dispatch, Python `python`/`pip`
   fallbacks and Corepack-backed Node `pnpm`/`yarn` execution.
+- `src/cache.rs` — cache listing, checksum verification, clean/prune planning
+  and deletion helpers. Corepack cache state is intentionally preserved.
 - `src/report.rs` — shared inventory, doctor and outdated data structures used
   by human output, `--json`, the TUI, desktop and MCP.
 - `src/mcp.rs` — stdio MCP server with `Content-Length` framing and
@@ -57,9 +60,11 @@ cargo clippy -p ovm-cli --all-targets -- -D warnings
 - Network I/O belongs in `src/fetch.rs` (the CLI crate), never in `ovm-core`.
   Prefer upstream checksums/signatures and fail closed on checksum or locked
   provenance mismatch.
-- Windows support is initial/experimental: keep target/archive/shim behavior
-  compiling for `x86_64-pc-windows-msvc`, but document runtime-layout
-  limitations rather than claiming full parity.
+- Windows support is initial/experimental: keep target/archive/shim/PATH
+  behavior compiling for `x86_64-pc-windows-msvc` and
+  `aarch64-pc-windows-msvc`, but document runtime-layout limitations rather
+  than claiming full parity. Linux musl and ARM64 targets should keep
+  type-checking where upstream makes cross-checking possible.
 - Keep both spec forms working: `ovm install node@22` and `ovm install node 22`.
 
 ## Validation

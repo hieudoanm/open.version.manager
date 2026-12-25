@@ -105,15 +105,17 @@ if [[ "$want_cli" == true ]]; then
   ext=""
   case "$kernel" in
     Linux)
-      [[ "$arch" == "x86_64" ]] || die "linux aarch64 release binaries are not published yet"
-      target="x86_64-unknown-linux-gnu"
+      libc="gnu"
+      if ldd --version 2>&1 | grep -qi musl; then
+        libc="musl"
+      fi
+      target="${arch}-unknown-linux-${libc}"
       ;;
     Darwin)
       target="${arch}-apple-darwin"
       ;;
     MINGW* | MSYS* | CYGWIN* | Windows*)
-      [[ "$arch" == "x86_64" ]] || die "windows aarch64 release binaries are not published yet"
-      target="x86_64-pc-windows-msvc"
+      target="${arch}-pc-windows-msvc"
       ext=".exe"
       ;;
     *) die "unsupported operating system: $kernel" ;;

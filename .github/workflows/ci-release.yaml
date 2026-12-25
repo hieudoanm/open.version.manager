@@ -26,6 +26,18 @@ jobs:
             os: ubuntu-latest
             asset: ovm-x86_64-unknown-linux-gnu
             component: ovm
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+            asset: ovm-x86_64-unknown-linux-musl
+            component: ovm
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+            asset: ovm-aarch64-unknown-linux-gnu
+            component: ovm
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
+            asset: ovm-aarch64-unknown-linux-musl
+            component: ovm
           - target: aarch64-apple-darwin
             os: macos-latest
             asset: ovm-aarch64-apple-darwin
@@ -37,6 +49,10 @@ jobs:
           - target: x86_64-pc-windows-msvc
             os: windows-latest
             asset: ovm-x86_64-pc-windows-msvc.exe
+            component: ovm
+          - target: aarch64-pc-windows-msvc
+            os: windows-11-arm
+            asset: ovm-aarch64-pc-windows-msvc.exe
             component: ovm
           - target: aarch64-apple-darwin
             os: macos-latest
@@ -56,6 +72,11 @@ jobs:
           targets: ${{ matrix.target }}
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2.9.3
+      - name: Install musl linker
+        if: contains(matrix.target, 'linux-musl')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
       - name: Build ovm
         if: matrix.component == 'ovm'
         run: cargo build -p ovm-cli --release --target ${{ matrix.target }}
@@ -72,7 +93,11 @@ jobs:
           if [ "${{ matrix.component }}" = "ovm-desktop" ]; then
             cp "packages/apps/desktop/rune/target/dist/ovm-desktop-${{ matrix.target }}.dmg" "dist/${{ matrix.asset }}"
           else
-            cp "target/${{ matrix.target }}/release/ovm${{ matrix.target == 'x86_64-pc-windows-msvc' && '.exe' || '' }}" "dist/${{ matrix.asset }}"
+            binary="target/${{ matrix.target }}/release/ovm"
+            case "${{ matrix.target }}" in
+              *windows*) binary="${binary}.exe" ;;
+            esac
+            cp "$binary" "dist/${{ matrix.asset }}"
           fi
       - name: Upload artifact
         uses: actions/upload-artifact@v7.0.2
