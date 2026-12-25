@@ -15,7 +15,8 @@ static-export landing site.
   `plugin` (builtin + TOML custom plugin registry), `resolve` (project → user
   resolution), `lockfile` (`ovm.lock`). Own `AGENTS.md`.
 - `crates/ovm-cli/` — `ovm-cli` package: `src/lib.rs` clap command
-  implementations, `src/fetch.rs` runtime download/install/execution backends
+  implementations, `src/tui/` ratatui terminal UI, `src/fetch.rs` runtime
+  download/install/execution backends
   (Node.js, Go, Python 3, Rust, Java, Kotlin, Bun, Deno, Ruby), `src/main.rs`
   thin binary + shim dispatch
   (argv[0] stem matching a plugin executable re-dispatches to `ovm shim <tool>`).
@@ -30,8 +31,8 @@ static-export landing site.
   `packages/landing/public/` is generated output, never hand-edit.
 - `docs/` — numbered spec series `00-overview` … `12-operations`.
 - `.github/workflows/` — `ci-cli.yaml` (CLI gate), `ci-desktop.yaml` (desktop
-  gate), `ci-landing.yaml` (landing + Pages deploy), `ci-release.yaml` (binary
-  releases).
+  gate), `ci-landing.yaml` (landing + Pages deploy), `ci-release.yaml`
+  (binary/DMG releases).
 - `scripts/` — reserved for install/release helpers.
 
 ## Commands

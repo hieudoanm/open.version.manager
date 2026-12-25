@@ -55,6 +55,9 @@ fn canonical_tool(registry: &Registry, tool: &str) -> String {
 fn all_shim_executables(registry: &Registry) -> Vec<String> {
     let mut executables = registry
         .names()
+        .filter(|name| {
+            fetch::Runtime::from_tool(name).is_some_and(|runtime| runtime.supports_install())
+        })
         .flat_map(|name| {
             registry
                 .get(name)

@@ -22,7 +22,8 @@ ovm current node                  # resolved version
 ovm lock [tools…]                 # write ovm.lock
 ovm which node                    # path to the resolved binary
 ovm plugins                       # list registry plugins
-ovm doctor                        # print OVM paths
+ovm doctor                        # diagnose paths and shim PATH setup
+ovm tui                           # interactive ratatui UI (alias: ui)
 ```
 
 Project pins are read from `.ovm.toml`, `.tool-versions`, `.nvmrc`,

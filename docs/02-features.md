@@ -16,7 +16,8 @@
 | `ovm lock [tools…]`                     | Write `ovm.lock` for project pins (or given tools)                |
 | `ovm which <tool>`                      | Print path to the resolved executable                             |
 | `ovm plugins`                           | List registry plugins and executables                             |
-| `ovm doctor`                            | Print state paths and plugin count                                |
+| `ovm doctor`                            | Diagnose state paths, plugins and shim PATH setup                 |
+| `ovm tui` / `ovm ui`                    | Interactive ratatui UI for versions, installs and pins            |
 | `ovm exec <tool@ver> [args…]`           | Run an explicit version (`run` alias)                             |
 | `ovm shim <tool> [args…]`               | Hidden: shim dispatch entrypoint                                  |
 

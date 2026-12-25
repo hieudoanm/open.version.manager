@@ -40,11 +40,11 @@ jobs:
             component: ovm
           - target: aarch64-apple-darwin
             os: macos-latest
-            asset: ovm-desktop-aarch64-apple-darwin
+            asset: ovm-desktop-aarch64-apple-darwin.dmg
             component: ovm-desktop
           - target: x86_64-apple-darwin
             os: macos-latest
-            asset: ovm-desktop-x86_64-apple-darwin
+            asset: ovm-desktop-x86_64-apple-darwin.dmg
             component: ovm-desktop
     runs-on: ${{ matrix.os }}
     steps:
@@ -62,12 +62,15 @@ jobs:
       - name: Build OVM Desktop
         if: matrix.component == 'ovm-desktop'
         run: cargo build --manifest-path packages/apps/desktop/rune/Cargo.toml --release --locked --target ${{ matrix.target }}
+      - name: Package OVM Desktop.app
+        if: matrix.component == 'ovm-desktop'
+        run: packages/apps/desktop/rune/scripts/package-app.sh ${{ matrix.target }}
       - name: Stage asset
         shell: bash
         run: |
           mkdir -p dist
           if [ "${{ matrix.component }}" = "ovm-desktop" ]; then
-            cp "packages/apps/desktop/rune/target/${{ matrix.target }}/release/ovm-desktop" "dist/${{ matrix.asset }}"
+            cp "packages/apps/desktop/rune/target/dist/ovm-desktop-${{ matrix.target }}.dmg" "dist/${{ matrix.asset }}"
           else
             cp "target/${{ matrix.target }}/release/ovm${{ matrix.target == 'x86_64-pc-windows-msvc' && '.exe' || '' }}" "dist/${{ matrix.asset }}"
           fi

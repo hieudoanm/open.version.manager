@@ -7,15 +7,18 @@
 #   curl -fsSL https://raw.githubusercontent.com/hieudoanm/open.version.manager/master/scripts/install.sh | bash
 #
 # Environment:
-#   REPO        GitHub repository (default: hieudoanm/open.version.manager)
-#   RELEASE     Release tag to install (default: latest)
-#   INSTALL_DIR Installation directory (default: ~/.local/bin)
+#   REPO             GitHub repository (default: hieudoanm/open.version.manager)
+#   RELEASE          Release tag to install (default: latest)
+#   INSTALL_DIR      CLI installation directory (default: ~/.local/bin)
+#   APP_INSTALL_DIR  Desktop installation directory (default: /Applications,
+#                    falling back to ~/Applications)
 
 set -euo pipefail
 
 REPO="${REPO:-hieudoanm/open.version.manager}"
 RELEASE="${RELEASE:-latest}"
 INSTALL_DIR="${INSTALL_DIR:-$HOME/.local/bin}"
+APP_INSTALL_DIR="${APP_INSTALL_DIR:-}"
 want_cli=false
 want_desktop=false
 
@@ -25,16 +28,18 @@ Usage: install.sh [--cli] [--desktop]
 
 Install the prebuilt ovm CLI and/or the OVM Desktop app (macOS only) for
 this machine from GitHub Releases. With no component flag, both are
-installed.
+installed. The desktop install is the packaged OVM Desktop.app bundle.
 
 Options:
   --cli       Install the ovm CLI
   --desktop   Install the OVM Desktop app (macOS only)
 
 Environment:
-  REPO        GitHub repository (default: hieudoanm/open.version.manager)
-  RELEASE     Release tag to install (default: latest)
-  INSTALL_DIR Installation directory (default: ~/.local/bin)
+  REPO             GitHub repository (default: hieudoanm/open.version.manager)
+  RELEASE          Release tag to install (default: latest)
+  INSTALL_DIR      CLI installation directory (default: ~/.local/bin)
+  APP_INSTALL_DIR  Desktop installation directory (default: /Applications,
+                   falling back to ~/Applications)
 USAGE
 }
 
@@ -62,7 +67,10 @@ if [[ "$want_cli" == false && "$want_desktop" == false ]]; then
   want_desktop=true
 fi
 
-if [[ "$want_desktop" == true && "$(uname -s)" != "Darwin" ]]; then
+kernel="$(uname -s)"
+machine="$(uname -m)"
+
+if [[ "$want_desktop" == true && "$kernel" != "Darwin" ]]; then
   if [[ "$want_cli" == true ]]; then
     warn "the desktop app is currently published for macOS only; skipping"
     want_desktop=false
@@ -73,6 +81,9 @@ fi
 
 command -v curl >/dev/null 2>&1 || die "curl is required"
 command -v awk >/dev/null 2>&1 || die "awk is required"
+if [[ "$want_desktop" == true ]]; then
+  command -v hdiutil >/dev/null 2>&1 || die "hdiutil is required for the desktop installer"
+fi
 
 sha256_file() {
   if command -v sha256sum >/dev/null 2>&1; then
@@ -83,9 +94,6 @@ sha256_file() {
     die "sha256sum or shasum is required to verify the download"
   fi
 }
-
-kernel="$(uname -s)"
-machine="$(uname -m)"
 
 case "$machine" in
   x86_64 | amd64) arch="x86_64" ;;
@@ -130,7 +138,7 @@ curl -fsSL --connect-timeout 10 --max-time 300 --retry 3 \
   || die "failed to download SHA256SUMS for release ${RELEASE}"
 
 download_verified() {
-  local asset="$1" dest="$2"
+  local asset="$1"
   local expected actual
   expected="$(awk -v a="$asset" '$2 == a { print $1; exit }' "${tmp_dir}/SHA256SUMS")"
   [[ -n "$expected" ]] || return 1
@@ -139,26 +147,64 @@ download_verified() {
     || die "failed to download ${asset}"
   actual="$(sha256_file "${tmp_dir}/${asset}")"
   [[ "$actual" == "$expected" ]] || die "checksum mismatch for ${asset}"
-  if ! install -m 0755 "${tmp_dir}/${asset}" "$dest" 2>/dev/null; then
-    cp "${tmp_dir}/${asset}" "$dest"
-    chmod 0755 "$dest"
-  fi
 }
 
 cli_path=""
 if [[ "$want_cli" == true ]]; then
   asset="ovm-${target}${ext}"
   cli_path="${INSTALL_DIR}/ovm${ext}"
-  download_verified "$asset" "$cli_path" \
+  download_verified "$asset" \
     || die "release checksums do not contain ${asset}"
+  if ! install -m 0755 "${tmp_dir}/${asset}" "$cli_path" 2>/dev/null; then
+    cp "${tmp_dir}/${asset}" "$cli_path"
+    chmod 0755 "$cli_path"
+  fi
   log "Installed ${cli_path}"
 fi
 
+desktop_app_path=""
+install_desktop_dmg() {
+  local dmg="$1"
+  local mount="${tmp_dir}/desktop-dmg"
+  mkdir -p "$mount"
+
+  hdiutil attach "$dmg" -mountpoint "$mount" -nobrowse -quiet \
+    || die "failed to mount ${dmg}"
+  if [[ ! -d "${mount}/OVM Desktop.app" ]]; then
+    hdiutil detach "$mount" -quiet >/dev/null 2>&1 || true
+    die "disk image does not contain OVM Desktop.app"
+  fi
+
+  if [[ -z "$APP_INSTALL_DIR" ]]; then
+    APP_INSTALL_DIR="/Applications"
+    [[ -w "$APP_INSTALL_DIR" ]] || APP_INSTALL_DIR="${HOME}/Applications"
+  fi
+  mkdir -p "$APP_INSTALL_DIR"
+  desktop_app_path="${APP_INSTALL_DIR}/OVM Desktop.app"
+
+  osascript -e 'tell application "OVM Desktop" to quit' >/dev/null 2>&1 || true
+  pkill -f 'ovm-desktop' >/dev/null 2>&1 || true
+  sleep 0.5
+
+  rm -rf "$desktop_app_path" 2>/dev/null || true
+  if [[ -e "$desktop_app_path" ]]; then
+    hdiutil detach "$mount" -quiet >/dev/null 2>&1 || true
+    die "could not replace ${desktop_app_path}"
+  fi
+  if ! cp -R "${mount}/OVM Desktop.app" "$desktop_app_path"; then
+    hdiutil detach "$mount" -quiet >/dev/null 2>&1 || true
+    die "failed to copy OVM Desktop.app to ${APP_INSTALL_DIR}"
+  fi
+  hdiutil detach "$mount" -quiet >/dev/null 2>&1 \
+    || warn "failed to unmount desktop disk image"
+  xattr -dr com.apple.quarantine "$desktop_app_path" 2>/dev/null || true
+}
+
 if [[ "$want_desktop" == true ]]; then
-  desktop_asset="ovm-desktop-${arch}-apple-darwin"
-  desktop_path="${INSTALL_DIR}/ovm-desktop"
-  if download_verified "$desktop_asset" "$desktop_path"; then
-    log "Installed ${desktop_path} (desktop app)"
+  desktop_asset="ovm-desktop-${arch}-apple-darwin.dmg"
+  if download_verified "$desktop_asset"; then
+    install_desktop_dmg "${tmp_dir}/${desktop_asset}"
+    log "Installed ${desktop_app_path}"
   elif [[ "$want_cli" == true ]]; then
     warn "release ${RELEASE} does not include the desktop app; skipping"
   else
@@ -178,6 +224,6 @@ if [[ -n "$cli_path" ]]; then
   printf "  export PATH=\"%s/shims:\$PATH\"\n" "$ovm_home"
   printf '  ovm doctor\n'
 fi
-if [[ "$want_desktop" == true ]]; then
-  printf '  ovm-desktop    # desktop app\n'
+if [[ -n "$desktop_app_path" ]]; then
+  printf '  open "%s"    # desktop app\n' "$desktop_app_path"
 fi

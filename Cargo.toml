@@ -23,6 +23,8 @@ hex = "=0.4.3"
 thiserror = "=2.0.24"
 toml = "=1.2.3"
 zip = "=9.8.1"
+ratatui = { version = "=0.30.2", default-features = false, features = ["crossterm_0_29"] }
+crossterm = "=0.29.0"
 
 [profile.release]
 lto = true

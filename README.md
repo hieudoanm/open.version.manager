@@ -18,7 +18,10 @@ from a single fast CLI.
 - Shims on PATH dispatch every tool invocation to the resolved version — project
   pin beats user default, no shell rc edits
 - `ovm lock` writes `ovm.lock` for reproducible installs
-- Single static binary for macOS, Linux and Windows
+- `ovm tui` opens a ratatui terminal UI for browsing, installing, pinning and
+  removing tool versions
+- Single static CLI binary for macOS, Linux and Windows; OVM Desktop is
+  packaged as a macOS `.app` distributed in per-architecture DMGs
 
 ## Repository layout
 
@@ -43,6 +46,7 @@ export PATH="$HOME/.ovm/shims:$PATH"        # once, in your shell profile
 
 ovm setup                                   # create shims; add the printed PATH line once
 ovm doctor
+ovm tui                                     # optional interactive UI
 ovm install node 22                         # node@22 also works
 ovm use node 22
 ovm alias node default 22                   # optional nvm-style default

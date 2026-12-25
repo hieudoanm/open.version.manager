@@ -2,7 +2,10 @@
 //! `main.rs` is a thin clap wrapper over [`run`].
 
 pub mod fetch;
+#[cfg(feature = "tui")]
+mod tui;
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -23,6 +26,27 @@ use ovm_core::{
 pub struct Cli {
     #[command(subcommand)]
     pub command: Commands,
+}
+
+pub fn shim_invocation(args: &[OsString]) -> Option<Vec<OsString>> {
+    let stem = args
+        .first()
+        .and_then(|arg| Path::new(arg).file_stem())
+        .and_then(|stem| stem.to_str())?;
+    ovm_core::Registry::builtin().find(stem)?;
+    let mut shim_args = vec![
+        OsString::from("ovm"),
+        OsString::from("shim"),
+        OsString::from(stem),
+    ];
+    shim_args.extend(args.iter().skip(1).cloned());
+    Some(shim_args)
+}
+
+pub fn run_from_args(args: Vec<OsString>) -> ExitCode {
+    let args = shim_invocation(&args).unwrap_or(args);
+    let cli = Cli::parse_from(args);
+    run(cli)
 }
 
 #[derive(Subcommand)]
@@ -93,8 +117,12 @@ pub enum Commands {
     Which { tool: String },
     /// List plugins known to the registry
     Plugins,
-    /// Print OpenVM paths for debugging
+    /// Diagnose OpenVM paths and shim PATH setup
     Doctor,
+    /// Open the interactive terminal UI
+    #[cfg(feature = "tui")]
+    #[command(alias = "ui")]
+    Tui,
     /// Internal: dispatch a shim invocation (`ovm shim <executable> [args...]`)
     #[command(hide = true)]
     Shim {
@@ -261,6 +289,8 @@ pub fn run(cli: Cli) -> ExitCode {
         Commands::Which { tool } => cmd_which(&paths, &cwd, &tool),
         Commands::Plugins => cmd_plugins(&paths),
         Commands::Doctor => cmd_doctor(&paths),
+        #[cfg(feature = "tui")]
+        Commands::Tui => cmd_tui(&paths, &cwd),
         Commands::Shim { tool, args } => cmd_shim(&paths, &cwd, &tool, &args),
         Commands::Exec { args } => cmd_exec(&paths, &args),
     }
@@ -706,6 +736,23 @@ fn cmd_which(paths: &OpenVmPaths, cwd: &Path, executable: &str) -> ExitCode {
     }
 }
 
+#[cfg(feature = "tui")]
+fn cmd_tui(paths: &OpenVmPaths, cwd: &Path) -> ExitCode {
+    use std::io::IsTerminal;
+
+    if !std::io::stdout().is_terminal() {
+        eprintln!("ovm: tui requires an interactive terminal");
+        return ExitCode::FAILURE;
+    }
+    match tui::run(paths, cwd) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("ovm: tui failed: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn cmd_plugins(paths: &OpenVmPaths) -> ExitCode {
     let registry = match registry(paths) {
         Ok(registry) => registry,
@@ -730,6 +777,17 @@ fn cmd_doctor(paths: &OpenVmPaths) -> ExitCode {
     println!("plugins:   {}", paths.plugins_dir().display());
     let registry = registry(paths).unwrap_or_default();
     println!("plugins loaded: {}", registry.names().count());
+    let shims_on_path = std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|entry| entry == paths.shims_dir()));
+    if shims_on_path {
+        println!("shims on PATH: yes");
+    } else {
+        println!("shims on PATH: no");
+        println!(
+            "hint:        export PATH=\"{}:$PATH\"",
+            paths.shims_dir().display()
+        );
+    }
     ExitCode::SUCCESS
 }
 
@@ -853,6 +911,35 @@ fn exit_status(status: std::process::ExitStatus) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shim_invocation_rewrites_tool_even_without_args() {
+        let args = vec![OsString::from("/tmp/node")];
+        assert_eq!(
+            shim_invocation(&args),
+            Some(vec![
+                OsString::from("ovm"),
+                OsString::from("shim"),
+                OsString::from("node"),
+            ])
+        );
+    }
+
+    #[test]
+    fn shim_invocation_preserves_tool_arguments_and_unknown_binaries() {
+        let node_install = vec![OsString::from("node"), OsString::from("install")];
+        assert_eq!(
+            shim_invocation(&node_install),
+            Some(vec![
+                OsString::from("ovm"),
+                OsString::from("shim"),
+                OsString::from("node"),
+                OsString::from("install"),
+            ])
+        );
+        let ovm = vec![OsString::from("ovm"), OsString::from("--version")];
+        assert_eq!(shim_invocation(&ovm), None);
+    }
 
     #[test]
     fn parses_at_spec() {

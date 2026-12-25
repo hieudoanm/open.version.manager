@@ -85,6 +85,7 @@ fn tool_row(state: &State, entry: &ToolRow, k: &Kit) -> El {
     };
 
     let mut el_row = row()
+        .key(format!("tool-row-{}", entry.name))
         .w_full()
         .items_center()
         .gap(10.0)
@@ -138,14 +139,28 @@ fn sidebar(state: &State, k: &Kit) -> El {
         .map(|row| tool_row(state, row, k))
         .collect();
     col()
+        .key("tool-sidebar")
         .w(280.0)
         .h_full()
         .min_h(0.0)
-        .gap(8.0)
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        })
-        .children(rows)
+        .child(
+            col()
+                .key("tool-sidebar-scroll")
+                .grow(1.0)
+                .flex_basis(0.0)
+                .min_h(0.0)
+                .w_full()
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(
+                    col()
+                        .key("tool-sidebar-rows")
+                        .w_full()
+                        .gap(8.0)
+                        .children(rows),
+                ),
+        )
 }
 
 fn version_row(tool: String, version: String, busy: bool, k: &Kit) -> El {
@@ -188,7 +203,8 @@ fn detail(state: &State, k: &Kit) -> El {
         return card(
             vec![text("Select a tool on the left.").color(k.c.text_muted)],
             k,
-        );
+        )
+        .key("tool-detail-card");
     };
     let tool = entry.name.clone();
     let busy = state.busy.is_some();
@@ -413,7 +429,7 @@ fn detail(state: &State, k: &Kit) -> El {
         children.extend(remote_els);
     }
 
-    card(children, k)
+    card(children, k).key("tool-detail-card")
 }
 
 fn header(state: &State, k: &Kit) -> El {
@@ -495,36 +511,42 @@ fn status_bar(state: &State, k: &Kit) -> El {
 }
 
 pub fn view(state: &State, k: &Kit) -> El {
-    let content = col()
-        .w_full()
-        .px(22.0)
-        .py(18.0)
-        .gap(14.0)
-        .child(el().h(8.0))
-        .child(header(state, k))
-        .child(
-            row()
-                .w_full()
-                .gap(14.0)
-                .items_start()
-                .child(sidebar(state, k))
-                .child(detail(state, k).grow(1.0).flex_basis(0.0).min_w(0.0)),
-        )
-        .child(status_bar(state, k))
-        .child(
-            text("Native Rust · Rune GPU interface · ovm-core + plugin fetchers")
-                .font(k.ty.caption())
-                .color(k.c.text_faint),
-        );
-
     col().w_full().h_full().fill(k.c.page).child(
         col()
             .w_full()
             .h_full()
             .min_h(0.0)
-            .scroll(ScrollSpec {
-                stick_bottom: false,
-            })
-            .child(content),
+            .px(22.0)
+            .py(18.0)
+            .gap(14.0)
+            .child(el().h(8.0))
+            .child(header(state, k))
+            .child(
+                row()
+                    .w_full()
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .gap(14.0)
+                    .child(sidebar(state, k))
+                    .child(
+                        col()
+                            .key("tool-detail-scroll")
+                            .grow(1.0)
+                            .flex_basis(0.0)
+                            .min_w(0.0)
+                            .h_full()
+                            .min_h(0.0)
+                            .scroll(ScrollSpec {
+                                stick_bottom: false,
+                            })
+                            .child(detail(state, k)),
+                    ),
+            )
+            .child(status_bar(state, k))
+            .child(
+                text("Native Rust · Rune GPU interface · ovm-core + plugin fetchers")
+                    .font(k.ty.caption())
+                    .color(k.c.text_faint),
+            ),
     )
 }

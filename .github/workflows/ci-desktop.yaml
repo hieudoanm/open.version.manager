@@ -55,3 +55,5 @@ jobs:
         run: OVM_HOME="$RUNNER_TEMP/ovm" cargo test --locked
       - name: Build
         run: cargo build --locked
+      - name: Package macOS app
+        run: ./scripts/package-app.sh

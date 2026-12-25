@@ -6,12 +6,15 @@
 #   ./scripts/install-local.sh [--setup] [--cli] [--desktop]
 #
 # Environment:
-#   INSTALL_DIR Installation directory (default: ~/.local/bin)
+#   INSTALL_DIR      CLI installation directory (default: ~/.local/bin)
+#   APP_INSTALL_DIR  Desktop installation directory (default: /Applications,
+#                    falling back to ~/Applications)
 
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 INSTALL_DIR="${INSTALL_DIR:-$HOME/.local/bin}"
+APP_INSTALL_DIR="${APP_INSTALL_DIR:-}"
 run_setup=false
 want_cli=false
 want_desktop=false
@@ -21,15 +24,18 @@ usage() {
 Usage: install-local.sh [--setup] [--cli] [--desktop]
 
 Build the ovm CLI and/or the OVM Desktop app from this checkout and install
-them locally. With no component flag, both are installed.
+them locally. With no component flag, both are installed. The desktop install
+is the packaged macOS OVM Desktop.app bundle.
 
 Options:
   --setup     Run `ovm setup` after installation to create runtime shims
   --cli       Install the ovm CLI
-  --desktop   Install the OVM Desktop app
+  --desktop   Install the OVM Desktop app (macOS only)
 
 Environment:
-  INSTALL_DIR Installation directory (default: ~/.local/bin)
+  INSTALL_DIR      CLI installation directory (default: ~/.local/bin)
+  APP_INSTALL_DIR  Desktop installation directory (default: /Applications,
+                   falling back to ~/Applications)
 USAGE
 }
 
@@ -58,6 +64,15 @@ if [[ "$want_cli" == false && "$want_desktop" == false ]]; then
   want_desktop=true
 fi
 
+if [[ "$want_desktop" == true && "$(uname -s)" != "Darwin" ]]; then
+  if [[ "$want_cli" == true ]]; then
+    warn "the desktop app is currently packaged for macOS only; skipping"
+    want_desktop=false
+  else
+    die "the desktop app is currently packaged for macOS only"
+  fi
+fi
+
 command -v cargo >/dev/null 2>&1 || die "cargo is required; install Rust from https://rustup.rs"
 
 mkdir -p "$INSTALL_DIR"
@@ -84,23 +99,33 @@ if [[ "$want_cli" == true ]]; then
   log "Installed ${cli_path}"
 fi
 
+desktop_app_path=""
 if [[ "$want_desktop" == true ]]; then
-  desktop_manifest="${ROOT}/packages/apps/desktop/rune/Cargo.toml"
-  [[ -f "$desktop_manifest" ]] || die "desktop app not found at ${desktop_manifest}"
-  log "Building OVM Desktop app"
-  cargo build --manifest-path "$desktop_manifest" --release --locked
-  desktop_binary="${ROOT}/packages/apps/desktop/rune/target/release/ovm-desktop"
-  if [[ -f "${desktop_binary}.exe" ]]; then
-    desktop_binary="${desktop_binary}.exe"
+  desktop_dir="${ROOT}/packages/apps/desktop/rune"
+  package_script="${desktop_dir}/scripts/package-app.sh"
+  [[ -x "$package_script" ]] || die "desktop packager not found at ${package_script}"
+
+  log "Packaging OVM Desktop app"
+  "$package_script"
+
+  desktop_app_source="${desktop_dir}/target/dist/OVM Desktop.app"
+  [[ -d "$desktop_app_source" ]] || die "desktop package not found at ${desktop_app_source}"
+
+  if [[ -z "$APP_INSTALL_DIR" ]]; then
+    APP_INSTALL_DIR="/Applications"
+    [[ -w "$APP_INSTALL_DIR" ]] || APP_INSTALL_DIR="${HOME}/Applications"
   fi
-  [[ -f "$desktop_binary" ]] || die "desktop build did not produce ${desktop_binary}"
-  desktop_name="$(basename "$desktop_binary")"
-  desktop_path="${INSTALL_DIR}/${desktop_name}"
-  if ! install -m 0755 "$desktop_binary" "$desktop_path" 2>/dev/null; then
-    cp "$desktop_binary" "$desktop_path"
-    chmod 0755 "$desktop_path"
-  fi
-  log "Installed ${desktop_path}"
+  mkdir -p "$APP_INSTALL_DIR"
+  desktop_app_path="${APP_INSTALL_DIR}/OVM Desktop.app"
+
+  osascript -e 'tell application "OVM Desktop" to quit' >/dev/null 2>&1 || true
+  pkill -f 'ovm-desktop' >/dev/null 2>&1 || true
+  sleep 0.5
+
+  rm -rf "$desktop_app_path"
+  cp -R "$desktop_app_source" "$desktop_app_path"
+  xattr -dr com.apple.quarantine "$desktop_app_path" 2>/dev/null || true
+  log "Installed ${desktop_app_path}"
 fi
 
 if [[ "$run_setup" == true ]]; then
@@ -126,6 +151,6 @@ if [[ -n "$cli_path" ]]; then
   printf "  export PATH=\"%s/shims:\$PATH\"\n" "$ovm_home"
   printf '  ovm doctor\n'
 fi
-if [[ "$want_desktop" == true ]]; then
-  printf '  ovm-desktop    # desktop app\n'
+if [[ -n "$desktop_app_path" ]]; then
+  printf '  open "%s"    # desktop app\n' "$desktop_app_path"
 fi

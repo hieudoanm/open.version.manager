@@ -13,6 +13,7 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 cargo fmt -- --check
 python3 e2e/capture.py   # headless screenshots (debug binary)
+./scripts/package-app.sh # release .app + DMG in target/dist/
 ```
 
 ## Structure
@@ -44,10 +45,20 @@ python3 e2e/capture.py   # headless screenshots (debug binary)
   per `Job` and push results through `AppHandle::update_if`.
 - `OVM_MOCK=1` renders canned rows; `OVM_HOME` is honoured via
   `OpenVmPaths::discover` like the CLI.
+- The binary is dual-mode: a normal launch opens the GUI, while an argv[0]
+  matching a plugin executable delegates to `ovm_cli`'s shim dispatcher before
+  Rune starts. GUI-triggered installs can therefore refresh shims that point at
+  the app binary.
+- `scripts/package-app.sh` builds the release binary, renders the committed
+  square PNG into `ovm-desktop.icns` with built-in macOS tools, writes the
+  plist (bundle id `io.github.hieudoanm.ovm.desktop`), ad-hoc signs the bundle,
+  and creates a per-architecture DMG. The stable native-arch bundle path is
+  `target/dist/OVM Desktop.app`.
 - Pin semantics mirror `ovm use`: user default → `~/.ovm/config.toml`,
   project pin → `.ovm.toml` `[tools]` in the launch directory.
 
 ## Validation
 
 `cargo fmt -- --check`, `cargo clippy --all-targets -- -D warnings`, and
-`cargo test` must pass from this directory.
+`cargo test` must pass from this directory. `./scripts/package-app.sh` must
+produce a codesign-verifiable `OVM Desktop.app` and mountable DMG on macOS.

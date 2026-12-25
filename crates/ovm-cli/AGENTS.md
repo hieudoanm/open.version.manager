@@ -7,8 +7,8 @@
 
 - `src/lib.rs` — `ovm_cli` library: `Cli`/`Commands` clap definitions and all
   command implementations (`setup`, `install`, `use`, `uninstall`, `alias`, `unalias`,
-  `list`, `ls-remote`, `current`, `lock`, `which`, `plugins`, `doctor`, plus
-  hidden `shim` plumbing). `parse_spec()` splits `tool@version`; alternating
+  `list`, `ls-remote`, `current`, `lock`, `which`, `plugins`, `doctor`, `tui`,
+  plus hidden `shim` plumbing). `parse_spec()` splits `tool@version`; alternating
   `tool version` pairs are accepted for nvm-compatible invocations.
 - `src/fetch.rs` — runtime installers and network/archive behavior. Builtins:
   Node.js (`nodejs.org`), Go (`go.dev`/`dl.google.com`), Python 3
@@ -21,6 +21,10 @@
   upstream publishes a digest. This module also owns shim creation and process
   execution, including rustup dispatch, Python `python`/`pip` fallbacks and
   Corepack-backed Node `pnpm`/`yarn` execution.
+- `src/tui/` — ratatui terminal UI behind the default `tui` feature: pure
+  snapshot/state in `model.rs`, key handling in `input.rs`, rendering in
+  `render.rs`, terminal lifecycle and background install/uninstall jobs in
+  `mod.rs`. Embedders such as the desktop app use `default-features = false`.
 - `src/main.rs` — thin `ovm` binary: argv[0] stem matching a plugin executable
   re-dispatches to `ovm shim <tool>` before clap parsing.
 
@@ -36,8 +40,9 @@ cargo clippy -p ovm-cli --all-targets -- -D warnings
 
 - `main.rs` stays a thin shim dispatcher — no command logic there; all behavior
   lives in `lib.rs`/`fetch.rs`/`ovm-core` so it stays testable.
-- Shim dispatch must not break real `ovm` subcommands: the argv rewrite only
-  fires when argv[0]'s stem is a known tool and argv[1] is not a subcommand.
+- Shim dispatch must treat every argv[0] whose stem is a known tool as a
+  runtime invocation. Never inspect argv[1] as an `ovm` subcommand there:
+  `npm install` and similar runtime arguments must reach the tool unchanged.
 - User-facing strings use `ovm` (binary) / `OpenVM` (product); paths use
   `$OVM_HOME`/`~/.ovm`, config `.ovm.toml`, lock `ovm.lock`.
 - Network I/O belongs in `src/fetch.rs` (the CLI crate), never in `ovm-core`.

@@ -25,6 +25,7 @@ cargo test                # headless model/view tests
 cargo clippy --all-targets -- -D warnings
 cargo fmt -- --check
 python3 e2e/capture.py   # headless screenshots -> e2e/screenshots/
+./scripts/package-app.sh # release .app + DMG -> target/dist/
 ```
 
 `OVM_MOCK=1` renders canned data (no disk/network); `OVM_HOME` overrides the

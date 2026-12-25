@@ -9,14 +9,21 @@ single `ovm` binary, resolved through shims on PATH.
 Prebuilt binaries are attached to each
 [GitHub release](https://github.com/hieudoanm/open.version.manager/releases):
 
-| Platform                  | Asset                                     |
-| ------------------------- | ----------------------------------------- |
-| Linux x86_64              | `ovm-x86_64-unknown-linux-gnu`            |
-| macOS Apple Silicon       | `ovm-aarch64-apple-darwin`                |
-| macOS Intel               | `ovm-x86_64-apple-darwin`                 |
-| Windows x86_64            | `ovm-x86_64-pc-windows-msvc.exe`          |
-| macOS Apple Silicon desktop | `ovm-desktop-aarch64-apple-darwin`      |
-| macOS Intel desktop       | `ovm-desktop-x86_64-apple-darwin`         |
+### CLI
+
+| Platform            | Asset                            |
+| ------------------- | -------------------------------- |
+| Linux x86_64        | `ovm-x86_64-unknown-linux-gnu`   |
+| macOS Apple Silicon | `ovm-aarch64-apple-darwin`       |
+| macOS Intel         | `ovm-x86_64-apple-darwin`        |
+| Windows x86_64      | `ovm-x86_64-pc-windows-msvc.exe` |
+
+### OVM Desktop
+
+| Platform            | Asset                                      |
+| ------------------- | ------------------------------------------ |
+| macOS Apple Silicon | `ovm-desktop-aarch64-apple-darwin.dmg`     |
+| macOS Intel         | `ovm-desktop-x86_64-apple-darwin.dmg`      |
 
 ## Install
 
@@ -26,6 +33,13 @@ From source:
 git clone https://github.com/hieudoanm/open.version.manager
 cd open.version.manager
 cargo install --path crates/ovm-cli --bin ovm
+```
+
+Or use the release installer, which installs the CLI and, on macOS,
+`OVM Desktop.app`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/hieudoanm/open.version.manager/master/scripts/install.sh | bash
 ```
 
 Then add the shim directory to PATH once:

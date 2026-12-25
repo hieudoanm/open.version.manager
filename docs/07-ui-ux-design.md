@@ -9,6 +9,11 @@
   actionable hint (e.g. `run ovm install node@22.14.0`).
 - `--help` text is the documentation; hidden commands (`shim`, `exec`) are
   `#[command(hide = true)]`.
+- `ovm tui` is a ratatui alternate-screen interface: left tool table, right
+  detail/version panes, monochrome with cyan focus. It is local-first; installs
+  and uninstalls run on background threads. Keys: `j/k`/arrows move, `Tab`
+  changes focus, `i` enters a version requirement, `x` confirms uninstall,
+  `u` sets a user default, `p` writes a project pin, `r` refreshes, `q` exits.
 
 ## Landing (`packages/landing`)
 
