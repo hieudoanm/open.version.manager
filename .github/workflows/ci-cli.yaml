@@ -48,6 +48,6 @@ jobs:
         run: OVM_HOME="$RUNNER_TEMP/ovm" cargo test --workspace
       - name: Smoke test
         run: |
-          cargo build -p ovm
+          cargo build -p ovm-cli
           OVM_HOME="$RUNNER_TEMP/ovm" ./target/debug/ovm doctor
           OVM_HOME="$RUNNER_TEMP/ovm" ./target/debug/ovm plugins
