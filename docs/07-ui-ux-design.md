@@ -5,7 +5,7 @@
 - Output is plain text, monochrome, grep-friendly: `ovm current` → version only
   on stdout.
 - Tables align with fixed-width columns (`ovm list`); missing data shows `—`.
-- Errors are one-line `openvm:`/`ovm:`-prefixed messages on stderr with a
+- Errors are one-line `ovm:`-prefixed messages on stderr with an
   actionable hint (e.g. `run ovm install node@22.14.0`).
 - `--help` text is the documentation; hidden commands (`shim`, `exec`) are
   `#[command(hide = true)]`.

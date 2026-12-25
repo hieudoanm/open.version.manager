@@ -9,12 +9,14 @@ single `ovm` binary, resolved through shims on PATH.
 Prebuilt binaries are attached to each
 [GitHub release](https://github.com/hieudoanm/open.version.manager/releases):
 
-| Platform            | Asset                            |
-| ------------------- | -------------------------------- |
-| Linux x86_64        | `ovm-x86_64-unknown-linux-gnu`   |
-| macOS Apple Silicon | `ovm-aarch64-apple-darwin`       |
-| macOS Intel         | `ovm-x86_64-apple-darwin`        |
-| Windows x86_64      | `ovm-x86_64-pc-windows-msvc.exe` |
+| Platform                  | Asset                                     |
+| ------------------------- | ----------------------------------------- |
+| Linux x86_64              | `ovm-x86_64-unknown-linux-gnu`            |
+| macOS Apple Silicon       | `ovm-aarch64-apple-darwin`                |
+| macOS Intel               | `ovm-x86_64-apple-darwin`                 |
+| Windows x86_64            | `ovm-x86_64-pc-windows-msvc.exe`          |
+| macOS Apple Silicon desktop | `ovm-desktop-aarch64-apple-darwin`      |
+| macOS Intel desktop       | `ovm-desktop-x86_64-apple-darwin`         |
 
 ## Install
 
@@ -46,6 +48,7 @@ ovm lock                   # write ovm.lock
 
 - `crates/ovm-core/` — core library: config, plugins, resolution, lockfile.
 - `crates/ovm-cli/` — `ovm` CLI binary and shim dispatch.
+- `packages/apps/desktop/rune/` — OVM Desktop (`ovm-desktop`) native console.
 - `packages/landing/` — static Next.js landing site.
 - `assets/` — branding sources and generated images.
 - `docs/` — product and engineering specification.

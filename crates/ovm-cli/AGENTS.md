@@ -19,7 +19,8 @@
   belong to swiftly. Archives
   are extracted into `installs/<tool>/<version>` and SHA-256-verified where the
   upstream publishes a digest. This module also owns shim creation and process
-  execution, including rustup dispatch and Python `python`/`pip` fallbacks.
+  execution, including rustup dispatch, Python `python`/`pip` fallbacks and
+  Corepack-backed Node `pnpm`/`yarn` execution.
 - `src/main.rs` — thin `ovm` binary: argv[0] stem matching a plugin executable
   re-dispatches to `ovm shim <tool>` before clap parsing.
 

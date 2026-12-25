@@ -27,7 +27,10 @@ ovm doctor                        # print OVM paths
 
 Project pins are read from `.ovm.toml`, `.tool-versions`, `.nvmrc`,
 `.node-version`, `.python-version`, `.go-version`, `.rust-toolchain` and
-`rust-toolchain.toml`. Hidden plumbing: `ovm shim <tool> [args…]`.
+`rust-toolchain.toml`. Node installations expose `pnpm` and `yarn` through
+Corepack; Corepack honors each project's `packageManager` field and stores its
+cache under `$OVM_HOME/cache/corepack` unless `COREPACK_HOME` is already set.
+Hidden plumbing: `ovm shim <tool> [args…]`.
 
 ## Build
 

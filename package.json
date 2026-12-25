@@ -1,6 +1,6 @@
 {
   "name": "@open.version.manager/workspace",
-  "version": "0.1.0",
+  "version": "0.0.1",
   "private": true,
   "description": "open.version.manager — dev tool and runtime version manager",
   "license": "MIT",

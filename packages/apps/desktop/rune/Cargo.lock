@@ -539,7 +539,7 @@ checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 
 [[package]]
 name = "ovm-cli"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "clap",
  "hex",
@@ -554,7 +554,7 @@ dependencies = [
 
 [[package]]
 name = "ovm-core"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "dirs",
  "serde",
@@ -564,7 +564,7 @@ dependencies = [
 
 [[package]]
 name = "ovm-desktop"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "ovm-cli",
  "ovm-core",

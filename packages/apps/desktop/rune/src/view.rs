@@ -424,7 +424,7 @@ fn header(state: &State, k: &Kit) -> El {
         .child(
             col()
                 .child(
-                    text("OpenVM")
+                    text("OVM Desktop")
                         .font(heading(20.0, 650.0))
                         .color(k.c.text_base),
                 )

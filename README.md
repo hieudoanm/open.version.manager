@@ -11,7 +11,8 @@ from a single fast CLI.
 
 - `ovm install node@22 python@3.13` — install checksum-verified Node.js,
   Python 3, Go, Rust, Java, Kotlin, Bun, Deno and Ruby toolchains (Swift is
-  registered but delegates to swiftly)
+  registered but delegates to swiftly); Node installs include Corepack-backed
+  `pnpm` and `yarn` shims
 - `ovm use node@22` / `ovm use --path node@22` — set global defaults or pin
   per-project in `.ovm.toml` (or `.tool-versions`)
 - Shims on PATH dispatch every tool invocation to the resolved version — project
@@ -27,10 +28,11 @@ open.version.manager/
 │   ├── ovm-core/      # library: config, plugin registry, resolution, lockfile
 │   └── ovm-cli/       # `ovm` binary + library (clap CLI, shim dispatch)
 ├── packages/
-│   └── landing/       # Next.js static-export site → GitHub Pages
+│   ├── apps/desktop/rune/ # OVM Desktop native console (`ovm-desktop`)
+│   └── landing/           # Next.js static-export site → GitHub Pages
 ├── assets/            # branding SVG sources + generated PNGs
 ├── docs/              # numbered product/engineering spec series
-└── .github/workflows/ # CI: Rust gate, landing build/deploy, release
+└── .github/workflows/ # CI: CLI, desktop, landing build/deploy, release
 ```
 
 ## Quick start

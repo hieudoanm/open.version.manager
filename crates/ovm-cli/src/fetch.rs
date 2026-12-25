@@ -247,11 +247,39 @@ fn install_node(paths: &OpenVmPaths, version: &str) -> FetchResult<()> {
     let archive = paths.cache_dir().join(&artifact);
     download_file_once(&url, &archive)?;
     verify_sha256(&archive, &checksum)?;
-    extract_tar_gz(&archive, &paths.install_dir("node", version))?;
+    let dir = paths.install_dir("node", version);
+    extract_tar_gz(&archive, &dir)?;
     require_file(
-        &paths.install_dir("node", version).join("bin").join("node"),
+        &dir.join("bin").join("node"),
         "Node.js install did not contain bin/node",
-    )
+    )?;
+    enable_corepack(&dir);
+    Ok(())
+}
+
+fn enable_corepack(dir: &Path) {
+    let bin = dir.join("bin");
+    let corepack = bin.join("corepack");
+    if !corepack.is_file() {
+        eprintln!("ovm: warning: Node.js install does not bundle corepack; pnpm/yarn unavailable");
+        return;
+    }
+    let current_path = std::env::var("PATH").unwrap_or_default();
+    match Command::new(&corepack)
+        .arg("enable")
+        .arg("--install-directory")
+        .arg(&bin)
+        .env("PATH", format!("{}:{current_path}", bin.display()))
+        .status()
+    {
+        Ok(status) if status.success() => {}
+        Ok(_) => eprintln!(
+            "ovm: warning: corepack enable failed; pnpm/yarn will use the corepack fallback"
+        ),
+        Err(error) => eprintln!(
+            "ovm: warning: failed to run corepack enable: {error}; pnpm/yarn will use the corepack fallback"
+        ),
+    }
 }
 
 fn install_go(paths: &OpenVmPaths, version: &str) -> FetchResult<()> {
@@ -781,6 +809,15 @@ pub fn executable_path(
             .join("bin")
             .join("python3");
     }
+    if Runtime::from_tool(tool) == Some(Runtime::Node)
+        && matches!(executable, "pnpm" | "yarn")
+        && !path.is_file()
+    {
+        path = paths
+            .install_dir(&canonical, version)
+            .join("bin")
+            .join("corepack");
+    }
     if path.is_file() {
         Ok(path)
     } else {
@@ -809,6 +846,22 @@ pub fn run_executable(
             .env("CARGO_HOME", cargo_home(paths))
             .status()
             .map_err(|e| io_error("failed to run rustup run", e));
+    }
+    if Runtime::from_tool(tool) == Some(Runtime::Node) && matches!(executable, "pnpm" | "yarn") {
+        let canonical = Runtime::Node.canonical();
+        let direct = paths
+            .install_dir(canonical, version)
+            .join("bin")
+            .join(executable);
+        if !direct.is_file() {
+            let corepack = executable_path(paths, tool, version, "corepack")?;
+            let mut package_manager_args = vec![executable.to_string()];
+            package_manager_args.extend(args.iter().cloned());
+            return command_with_install_path(paths, tool, version, &corepack)
+                .args(package_manager_args)
+                .status()
+                .map_err(|e| io_error("failed to launch corepack package manager", e));
+        }
     }
     if Runtime::from_tool(tool) == Some(Runtime::Python) {
         if matches!(executable, "pip" | "pip3") {
@@ -887,6 +940,14 @@ fn command_with_install_path(
             paths.shims_dir().display()
         ),
     );
+    if Runtime::from_tool(tool) == Some(Runtime::Node) {
+        if std::env::var_os("COREPACK_HOME").is_none() {
+            command.env("COREPACK_HOME", paths.cache_dir().join("corepack"));
+        }
+        if std::env::var_os("COREPACK_ENABLE_DOWNLOAD_PROMPT").is_none() {
+            command.env("COREPACK_ENABLE_DOWNLOAD_PROMPT", "0");
+        }
+    }
     command
 }
 

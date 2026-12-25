@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end capture for OpenVM (Rune).
+"""End-to-end capture for OVM Desktop (Rune).
 
 Runs the debug binary headlessly — Rune's ``--snap`` renders the view tree
 offscreen to PNG at a virtual timestamp, so no window, no Screen Recording
@@ -20,7 +20,7 @@ from pathlib import Path
 APP_DIR = Path(__file__).resolve().parent.parent
 E2E_DIR = Path(__file__).resolve().parent
 SHOTS = E2E_DIR / "screenshots"
-DEFAULT_BINARY = APP_DIR / "target" / "debug" / "openvm"
+DEFAULT_BINARY = APP_DIR / "target" / "debug" / "ovm-desktop"
 
 SCENARIOS = [
     ("01-overview", {}),

@@ -22,7 +22,9 @@
 
 ## Runtime installers
 
-- Node.js: official `nodejs.org` archives + `SHASUMS256.txt` verification
+- Node.js: official `nodejs.org` archives + `SHASUMS256.txt` verification;
+  `pnpm` and `yarn` are managed through the bundled Corepack shims, with the
+  Corepack cache under `$OVM_HOME/cache/corepack` unless `COREPACK_HOME` is set
 - Go: official `go.dev` archives + `dl.google.com` SHA-256 verification
 - Python 3: `python-build-standalone` install-only archives + GitHub asset
   SHA-256 digest verification

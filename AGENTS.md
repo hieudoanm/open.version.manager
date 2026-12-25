@@ -20,17 +20,18 @@ static-export landing site.
   thin binary + shim dispatch
   (argv[0] stem matching a plugin executable re-dispatches to `ovm shim <tool>`).
   Own `AGENTS.md`.
-- `packages/apps/desktop/rune/` — `ovm-desktop` package, `openvm` binary:
-  native Rune/rune-kit console over `ovm-core` + `ovm-cli`'s `fetch` module.
-  Standalone crate (excluded from the workspace, own `Cargo.lock`). Own
-  `AGENTS.md`.
+- `packages/apps/desktop/rune/` — `ovm-desktop` package and binary (`OVM
+  Desktop` display name): native Rune/rune-kit console over `ovm-core` +
+  `ovm-cli`'s `fetch` module. Standalone crate (excluded from the workspace,
+  own `Cargo.lock`). Own `AGENTS.md`.
 - `packages/landing/` — `@open.version.manager/landing`, Next.js 16 static
   export → GitHub Pages at `/open.version.manager`. Own `AGENTS.md`.
 - `assets/` — canonical branding SVGs (`PiStack` glyph) + generated PNGs;
   `packages/landing/public/` is generated output, never hand-edit.
 - `docs/` — numbered spec series `00-overview` … `12-operations`.
-- `.github/workflows/` — `ci-cli.yaml` (Rust gate), `ci-landing.yaml` (landing +
-  Pages deploy), `ci-release.yaml` (binary releases).
+- `.github/workflows/` — `ci-cli.yaml` (CLI gate), `ci-desktop.yaml` (desktop
+  gate), `ci-landing.yaml` (landing + Pages deploy), `ci-release.yaml` (binary
+  releases).
 - `scripts/` — reserved for install/release helpers.
 
 ## Commands

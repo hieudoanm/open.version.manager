@@ -1,4 +1,4 @@
-# openvm — OpenVM desktop console
+# ovm-desktop — OVM Desktop console
 
 Native desktop GUI for [OpenVM](../../../../README.md) (`ovm`), built with
 [Rune](https://github.com/anomalyco/rune) + rune-kit. No webview: it renders

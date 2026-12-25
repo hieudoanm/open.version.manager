@@ -73,7 +73,7 @@ impl Registry {
         let entries: &[(&str, &[&str], &str)] = &[
             (
                 "node",
-                &["node", "npm", "npx", "corepack"],
+                &["node", "npm", "npx", "corepack", "pnpm", "yarn"],
                 "https://nodejs.org/dist/v{version}/",
             ),
             (
@@ -197,6 +197,16 @@ mod tests {
         let registry = Registry::builtin();
         assert!(registry.find("node").is_some());
         assert!(registry.find("npm").is_some());
+        assert!(
+            registry
+                .find("pnpm")
+                .is_some_and(|plugin| plugin.name == "node")
+        );
+        assert!(
+            registry
+                .find("yarn")
+                .is_some_and(|plugin| plugin.name == "node")
+        );
         assert!(registry.find("cargo").is_some());
         assert!(registry.find("nonexistent").is_none());
     }

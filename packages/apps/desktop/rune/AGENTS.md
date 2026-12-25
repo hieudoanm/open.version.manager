@@ -1,8 +1,9 @@
 # AGENTS.md — packages/apps/desktop/rune
 
-Native Rust/Rune desktop console for OpenVM. Package `ovm-desktop`; binary
-`openvm`. No webview — tool list, version requirements, install/uninstall and
-project/user pinning are rendered by Rune + rune-kit over `ovm-core`.
+Native Rust/Rune desktop console for OpenVM. Package and binary
+`ovm-desktop`; display name `OVM Desktop`. No webview — tool list, version
+requirements, install/uninstall and project/user pinning are rendered by Rune +
+rune-kit over `ovm-core`.
 
 ## Commands
 

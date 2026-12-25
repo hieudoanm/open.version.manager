@@ -1,16 +1,16 @@
 [package]
 name = "ovm-desktop"
-version = "0.1.0"
+version = "0.0.1"
 edition = "2021"
 license = "MIT"
-description = "OpenVM — native desktop console for the ovm version manager, built with Rune"
+description = "OVM Desktop — native desktop console for the ovm version manager, built with Rune"
 
 [lib]
 name = "ovm_desktop"
 path = "src/lib.rs"
 
 [[bin]]
-name = "openvm"
+name = "ovm-desktop"
 path = "src/main.rs"
 
 # Standalone crate: excluded from the root Cargo workspace (Rune is pinned by

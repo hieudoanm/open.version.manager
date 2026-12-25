@@ -10,7 +10,7 @@ fn view_fn(state: &State, cx: &mut Cx<State>) -> El {
 fn main() {
     let spec = AppSpec {
         min_size: Some((980.0, 640.0)),
-        ..AppSpec::without_init("OpenVM", (1180.0, 760.0), view_fn)
+        ..AppSpec::without_init("OVM Desktop", (1180.0, 760.0), view_fn)
     };
     let app = App::new(spec);
     let handle = app.handle();
