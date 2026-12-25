@@ -7,7 +7,7 @@ allowBuilds:
   '@tailwindcss/turbopack': true
 
 overrides:
-  '@isaacs/nonrecursive-glob-match@1': 1.1.11
+  '@isaacs/nonrecursive-glob-match@1': 1.1.13
   glob@15: 15.0.12
   magic-string@1: 1.5.3
   minimatch@11: 11.0.23
