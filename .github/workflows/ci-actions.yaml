@@ -1,0 +1,175 @@
+name: CI / Actions
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - 'crates/**'
+      - 'action.yml'
+      - 'scripts/install.sh'
+      - '.github/workflows/ci-actions.yaml'
+  pull_request:
+    branches:
+      - master
+    paths:
+      - 'crates/**'
+      - 'action.yml'
+      - 'scripts/install.sh'
+      - '.github/workflows/ci-actions.yaml'
+  workflow_dispatch:
+
+concurrency:
+  group: ci-actions-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    name: Action smoke (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - macos-latest
+          - windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      # Deliberately uses the release binary, not this PR's build: this job
+      # validates the end-to-end consumer experience of the action. Product
+      # fixes land here one release later, which the run history reflects.
+      - name: Set up Node.js via ovm
+        uses: hieudoanm/open.version.manager@master
+        with:
+          install: 'node rust go@1.27.5 python@3.15.3 uv@0.14.0 java@27 kotlin@2.5.0 bun@1.5.0 deno@2.9.10'
+
+      - name: Shim layout
+        shell: bash
+        run: |
+          ls -la "$HOME/.ovm/shims" | head -30
+
+      - name: Node resolves through the shim (bash)
+        shell: bash
+        run: |
+          node --version
+          npm --version
+          pnpm --version
+
+      - name: Node resolves through the shim (powershell)
+        if: runner.os == 'Windows'
+        run: |
+          node --version
+          npm --version
+          pnpm --version
+
+      - name: Rust resolves through the shim
+        shell: bash
+        run: |
+          cargo --version
+          rustc --version
+
+      - name: Go resolves through the shim (bash)
+        shell: bash
+        run: |
+          go version
+          gofmt -h 2>&1 | head -1
+          work="$(mktemp -d)"
+          cd "$work"
+          go mod init smoke >/dev/null
+          printf 'package main\n\nfunc main() {}\n' > main.go
+          go build ./...
+
+      - name: Go resolves through the shim (powershell)
+        if: runner.os == 'Windows'
+        run: |
+          go version
+
+      - name: Python resolves through the shim (bash)
+        shell: bash
+        run: |
+          python3 --version
+          pip --version
+          python3 -c "import ssl, sqlite3, ctypes; print('stdlib-ok')"
+
+      - name: uv resolves through the shim
+        shell: bash
+        run: |
+          uv --version
+          uvx --version
+          work="$(mktemp -d)"
+          cd "$work"
+          uv venv --python-preference only-system >/dev/null 2>&1 || uv venv >/dev/null
+          uv pip install cowsay >/dev/null 2>&1 && echo uv-install-ok
+
+      - name: Python resolves through the shim (powershell)
+        if: runner.os == 'Windows'
+        run: |
+          python --version
+          pip --version
+
+      - name: Java and Kotlin resolve through the shim
+        shell: bash
+        run: |
+          java -version 2>&1 | head -1
+          javac -version 2>&1 | head -1
+          kotlinc -version 2>&1 | head -1
+          work="$(mktemp -d)"
+          printf 'public class Hi { public static void main(String[] a) {} }\n' > "$work/Hi.java"
+          javac "$work/Hi.java" && echo javac-build-ok
+
+      - name: Java and Kotlin resolve through the shim (powershell)
+        if: runner.os == 'Windows'
+        run: |
+          java -version 2>&1 | Select-Object -First 1
+          javac -version 2>&1 | Select-Object -First 1
+
+      - name: Bun and Deno resolve through the shim
+        shell: bash
+        run: |
+          bun --version
+          deno --version | head -1
+          bun -e 'console.log("bun-eval-ok")'
+          deno eval 'console.log("deno-eval-ok")'
+
+      # Ruby compiles from source via ruby-build — unix-only, slow (~10-20min),
+      # and the strongest end-to-end proof that compiled-in library and shebang
+      # paths survive activation (they must point at the final install prefix).
+      - name: Install Ruby
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          "$HOME/.local/bin/ovm" install ruby@4.1.0
+
+      - name: Ruby resolves through the shim
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          ruby --version
+          gem --version
+          ruby -e 'require "openssl"; require "zlib"; puts "ruby-native-ext-ok"'
+          irb --version | head -1
+
+      # Swift toolchains deliberately belong to swiftly — ovm must refuse the
+      # install with guidance rather than half-managing a toolchain.
+      - name: Swift install is refused with guidance
+        shell: bash
+        run: |
+          # pipefail makes `cmd | grep` inherit the refusal's non-zero exit
+          # even when grep matches — capture first, then assert on the text.
+          out="$("$HOME/.local/bin/ovm" install swift@6.0 2>&1)" && status=0 || status=$?
+          echo "$out"
+          if [ "$status" -eq 0 ]; then
+            echo "expected swift install to be refused, but it succeeded" >&2
+            exit 1
+          fi
+          echo "$out" | grep -qi swiftly || {
+            echo "expected refusal to mention swiftly guidance" >&2
+            exit 1
+          }
+          echo "swift refusal ok"

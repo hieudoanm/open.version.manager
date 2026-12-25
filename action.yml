@@ -1,0 +1,115 @@
+name: Setup OVM
+description: >-
+  Install the ovm CLI, create runtime shims and optionally install exact
+  runtime versions from ovm.lock.
+author: hieudoanm
+branding:
+  icon: box
+  color: blue
+
+inputs:
+  release:
+    description: ovm release tag to install (for example v0.0.1); "latest" uses the newest release
+    required: false
+    default: latest
+  sync:
+    description: Run `ovm sync` to install exact versions when the lockfile exists
+    required: false
+    default: 'true'
+  lockfile:
+    description: Path to the ovm.lock file, relative to the workspace
+    required: false
+    default: ovm.lock
+  install:
+    description: Extra specs to install after syncing, separated by spaces (use tool@version; bare tool installs the pinned or latest version)
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Install the ovm CLI
+      shell: bash
+      env:
+        RELEASE: ${{ inputs.release }}
+      run: |
+        # Windows runners resolve github.action_path with backslashes, which
+        # an unquoted expansion mangles; convert to a posix path when possible.
+        action_path="$(cygpath -u "${{ github.action_path }}" 2>/dev/null || echo "${{ github.action_path }}")"
+        "$action_path/scripts/install.sh" --cli
+
+    - name: Create shims and expose them on PATH
+      shell: bash
+      run: |
+        # GITHUB_PATH entries must be native paths: bash $HOME is unix-form
+        # on Windows runners, which powershell steps cannot use.
+        native() {
+          if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else echo "$1"; fi
+        }
+        echo "$(native "$HOME/.local/bin")" >> "$GITHUB_PATH"
+        "$HOME/.local/bin/ovm" setup
+        # GITHUB_PATH entries prepend in order, so the last line wins.
+        # cargo-home/bin holds cargo-installed binaries (wasm-bindgen, ...);
+        # it must stay below the shims, because it also contains rustup
+        # proxies named cargo/rustc that only work through the ovm shims.
+        echo "$(native "$HOME/.ovm/cargo-home/bin")" >> "$GITHUB_PATH"
+        echo "$(native "$HOME/.ovm/shims")" >> "$GITHUB_PATH"
+        # Point rustup/cargo at the ovm-managed homes so that direct rustup
+        # invocations in downstream scripts (rustup target add, cargo install)
+        # operate on the same installation the shims dispatch to.
+        echo "RUSTUP_HOME=$(native "$HOME/.ovm/rustup-home")" >> "$GITHUB_ENV"
+        echo "CARGO_HOME=$(native "$HOME/.ovm/cargo-home")" >> "$GITHUB_ENV"
+        # ovm authenticates api.github.com release resolution when a token is
+        # present; export it env-wide so direct `ovm install` invocations in
+        # later steps (not just this action's own install step) escape the
+        # 60-requests/hour unauthenticated budget shared across the runner.
+        echo "GITHUB_TOKEN=${{ github.token }}" >> "$GITHUB_ENV"
+
+    - name: Sync runtimes from the lockfile
+      shell: bash
+      if: ${{ inputs.sync == 'true' }}
+      env:
+        LOCKFILE: ${{ inputs.lockfile }}
+        GITHUB_TOKEN: ${{ github.token }}
+      run: |
+        if [ -f "$LOCKFILE" ]; then
+          (cd "$(dirname "$LOCKFILE")" && "$HOME/.local/bin/ovm" sync)
+        else
+          echo "no lockfile at $LOCKFILE; skipping ovm sync"
+        fi
+
+    - name: Install extra runtime specs
+      shell: bash
+      if: ${{ inputs.install != '' }}
+      env:
+        SPECS: ${{ inputs.install }}
+        GITHUB_TOKEN: ${{ github.token }}
+      run: |
+        # Install spec-by-spec: `ovm install a b` means alternating
+        # tool/version pairs (nvm compatibility), so a multi-tool input like
+        # "node rust" must be split into separate invocations.
+        for spec in $SPECS; do
+          "$HOME/.local/bin/ovm" install "$spec"
+        done
+
+    - name: Export tool home variables
+      shell: bash
+      run: |
+        # Gradle and other java tooling locate the JDK through JAVA_HOME
+        # rather than PATH. Single-version CI installs make the newest
+        # install directory the right home; ovm normalizes the layout so
+        # bin/ lives directly beneath it on every platform.
+        native() {
+          if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else echo "$1"; fi
+        }
+        for tool in java; do
+          root="$HOME/.ovm/installs/$tool"
+          if [ -d "$root" ]; then
+            latest="$(ls "$root" | grep -v '^\.' | sort -V | tail -1)"
+            if [ -n "$latest" ]; then
+              var="$(echo "$tool" | tr 'a-z' 'A-Z')_HOME"
+              echo "$var=$(native "$root/$latest")" >> "$GITHUB_ENV"
+            fi
+          fi
+        done
+

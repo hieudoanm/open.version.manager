@@ -1,0 +1,57 @@
+# Contributing to open.version.manager
+
+Thanks for contributing to OpenVM — a dev tool and runtime version manager
+written in Rust, plus a native desktop console and Next.js static landing site.
+
+## Repository layout
+
+- `crates/ovm-core/` — core library (`ovm-core`): config, plugin registry,
+  version resolution, lockfiles.
+- `crates/ovm-cli/` — `ovm` binary and library: clap CLI, runtime installers,
+  shim dispatch, TUI, reports and MCP server.
+- `packages/apps/desktop/rune/` — standalone OVM Desktop crate (`ovm-desktop`).
+- `packages/landing/` — Next.js static-export site
+  (`@open.version.manager/landing`).
+- `assets/` — canonical branding SVGs and generated PNGs.
+- `docs/` — numbered product and engineering specification.
+
+## Development setup
+
+```sh
+pnpm install          # JS workspace + git hooks
+cargo build --workspace
+```
+
+## Validation
+
+Before opening a PR, all of these must pass:
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+pnpm typecheck && pnpm lint && pnpm test && pnpm build
+```
+
+(or `make check` for the CLI + landing gate). Desktop changes must also pass
+from `packages/apps/desktop/rune`:
+
+```sh
+cargo fmt -- --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+## Conventions
+
+- Conventional Commits (enforced by commitlint via `.husky/commit-msg`).
+- `.husky/pre-commit` runs lint-staged: prettier for JS/TS/MD, `rustfmt` for
+  Rust.
+- Rust: edition 2024, dependency versions pinned with `=` in the workspace
+  `Cargo.toml`.
+- Resolution semantics are the product contract — project pin beats user
+  default; bare versions match the same release line. Add tests for any change
+  in `version.rs`/`resolve.rs`.
+- Landing: `output: "export"` stays; production `basePath` is
+  `/open.version.manager`.
+- No Devin/AI attribution in commits or PRs.

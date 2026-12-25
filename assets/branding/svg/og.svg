@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <rect width="1200" height="630" fill="#f7f7f7"/>
+  <rect x="72" y="72" width="1056" height="486" rx="48" fill="#111111"/>
+  <g transform="translate(140 187)">
+    <path fill="#f7f7f7" d="M230.91,172A8,8,0,0,1,228,182.91l-96,56a8,8,0,0,1-8.06,0l-96-56A8,8,0,0,1,36,169.09l92,53.65,92-53.65A8,8,0,0,1,230.91,172ZM220,121.09l-92,53.65L36,121.09A8,8,0,0,0,28,134.91l96,56a8,8,0,0,0,8.06,0l96-56A8,8,0,1,0,220,121.09ZM24,80a8,8,0,0,1,4-6.91l96-56a8,8,0,0,1,8.06,0l96,56a8,8,0,0,1,0,13.82l-96,56a8,8,0,0,1-8.06,0l-96-56A8,8,0,0,1,24,80Zm23.88,0L128,126.74,208.12,80,128,33.26Z"/>
+  </g>
+  <text x="460" y="268" fill="#f7f7f7" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="86" font-weight="700" letter-spacing="-3">OpenVM</text>
+  <text x="464" y="348" fill="#a3a3a3" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="32">Dev tool version manager</text>
+  <text x="464" y="424" fill="#f7f7f7" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="24">Install · Pin · Switch · Lock</text>
+</svg>

@@ -1,0 +1,146 @@
+name: CI / CLI
+
+permissions:
+  contents: read
+
+'on':
+  push:
+    branches: ['master']
+    paths:
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/ci-cli.yaml'
+  pull_request:
+    paths:
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/ci-cli.yaml'
+  workflow_dispatch:
+
+concurrency:
+  group:
+    ci-cli-${{ github.workflow }}-${{ github.event.pull_request.number ||
+    github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Quality
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+      - name: Set up runtimes via ovm
+        uses: hieudoanm/open.version.manager@master
+        with:
+          install: 'rust'
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test
+        shell: bash
+        run: |
+          # Test isolation overrides OVM_HOME so tests cannot mutate real
+          # state — but rustup-home/cargo-home must stay linked in, because
+          # shim resolution for rustc subprocesses reads them. Without the
+          # links every cargo invocation inside the suite fails with
+          # "rust is not installed" against the empty home.
+          mkdir -p "$RUNNER_TEMP/ovm"
+          ln -s "$HOME/.ovm/rustup-home" "$RUNNER_TEMP/ovm/rustup-home" 2>/dev/null || cp -r "$HOME/.ovm/rustup-home" "$RUNNER_TEMP/ovm/rustup-home"
+          ln -s "$HOME/.ovm/cargo-home" "$RUNNER_TEMP/ovm/cargo-home" 2>/dev/null || cp -r "$HOME/.ovm/cargo-home" "$RUNNER_TEMP/ovm/cargo-home"
+          OVM_HOME="$RUNNER_TEMP/ovm" cargo test --workspace
+      - name: Smoke test
+        run: |
+          cargo build -p ovm-cli
+          OVM_HOME="$RUNNER_TEMP/ovm" ./target/debug/ovm doctor
+          OVM_HOME="$RUNNER_TEMP/ovm" ./target/debug/ovm plugins
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: quality
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+            asset: ovm-x86_64-unknown-linux-gnu
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+            asset: ovm-x86_64-unknown-linux-musl
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+            asset: ovm-aarch64-unknown-linux-gnu
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
+            asset: ovm-aarch64-unknown-linux-musl
+          - target: aarch64-apple-darwin
+            os: macos-latest
+            asset: ovm-aarch64-apple-darwin
+          - target: x86_64-apple-darwin
+            os: macos-latest
+            asset: ovm-x86_64-apple-darwin
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            asset: ovm-x86_64-pc-windows-msvc.exe
+          - target: aarch64-pc-windows-msvc
+            os: windows-11-arm
+            asset: ovm-aarch64-pc-windows-msvc.exe
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+      - name: Set up runtimes via ovm
+        uses: hieudoanm/open.version.manager@master
+        with:
+          install: 'rust'
+      # The repository rust-toolchain.toml overrides the toolchain installed
+      # above, so matrix targets must be added explicitly — otherwise only
+      # host-target builds work.
+      - name: Install cross target
+        shell: bash
+        # `ovm component add --target` only exists in binaries built after
+        # this workflow — a bootstrap circularity when cutting the release
+        # that introduces it. rustup operates on the same toolchain because
+        # the action exports RUSTUP_HOME, so prefer it when ovm is too old.
+        run: |
+          if ! ovm component add --target "${{ matrix.target }}" 2>/dev/null; then
+            rustup target add "${{ matrix.target }}"
+          fi
+      - name: Install musl linker
+        if: contains(matrix.target, 'linux-musl')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+      - name: Build ovm
+        run: cargo build -p ovm-cli --release --locked --target ${{ matrix.target }}
+      - name: Test (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/ovm-test"
+          ln -s "$HOME/.ovm/rustup-home" "$RUNNER_TEMP/ovm-test/rustup-home" 2>/dev/null || cp -r "$HOME/.ovm/rustup-home" "$RUNNER_TEMP/ovm-test/rustup-home"
+          ln -s "$HOME/.ovm/cargo-home" "$RUNNER_TEMP/ovm-test/cargo-home" 2>/dev/null || cp -r "$HOME/.ovm/cargo-home" "$RUNNER_TEMP/ovm-test/cargo-home"
+          OVM_HOME="$RUNNER_TEMP/ovm-test" cargo test --workspace
+      - name: Stage asset
+        shell: bash
+        run: |
+          mkdir -p dist
+          binary="target/${{ matrix.target }}/release/ovm"
+          case "${{ matrix.target }}" in
+            *windows*) binary="${binary}.exe" ;;
+          esac
+          cp "$binary" "dist/${{ matrix.asset }}"
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ${{ matrix.asset }}
+          path: dist/${{ matrix.asset }}
+          if-no-files-found: error
+          retention-days: 7

@@ -1,0 +1,10 @@
+/* TEAM */
+Project: OpenVM — dev tool and runtime version manager
+Site: https://hieudoanm.github.io/open.version.manager/
+Source: https://github.com/hieudoanm/open.version.manager
+Author: Hieu Doan
+
+/* SITE */
+Last update: 2026/12/25
+Language: English
+Doctype: HTML5
