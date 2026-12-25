@@ -21,6 +21,7 @@ const LOGO = `${BASE}/logo.svg`;
 
 const NAV_LINKS: { label: string; href: string }[] = [
   { label: 'Features', href: '/#features' },
+  { label: 'Docs', href: '/docs/' },
   { label: 'Install', href: '/#install' },
 ];
 

@@ -43,7 +43,26 @@ const SHOTS_DIR = join(ROOT, 'screenshots');
 const LIGHT_THEME = 'openvm-light';
 const BASE_PATH = '/open.version.manager';
 
-const PAGES = [{ path: '/', name: 'home' }];
+const DOC_PAGES = [
+  '',
+  'getting-started/installation',
+  'getting-started/quickstart',
+  'concepts/resolution',
+  'concepts/plugins',
+  'concepts/shims',
+  'guides/cli-reference',
+  'guides/configuration',
+  'guides/lockfile',
+  'guides/custom-plugins',
+];
+
+const PAGES = [
+  { path: '/', name: 'home' },
+  ...DOC_PAGES.map((slug) => ({
+    path: `/docs/${slug ? `${slug}/` : ''}`,
+    name: slug ? `docs-${slug.replaceAll('/', '-')}` : 'docs',
+  })),
+];
 
 const VIEWPORT = { width: 1600, height: 900 }; // 16:9
 

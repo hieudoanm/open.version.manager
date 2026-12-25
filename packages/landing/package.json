@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "daisyui": "5.8.3",
+    "marked": "18.4.4",
     "next": "16.5.3",
     "react": "19.3.1",
     "react-dom": "19.3.1",
@@ -26,6 +27,7 @@
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.5",
+    "@tailwindcss/typography": "0.5.20",
     "@testing-library/jest-dom": "8.0.0",
     "@testing-library/react": "16.3.3",
     "@types/node": "26.6.12",

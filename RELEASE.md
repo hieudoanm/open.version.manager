@@ -23,7 +23,7 @@ From source:
 ```sh
 git clone https://github.com/hieudoanm/open.version.manager
 cd open.version.manager
-cargo install --path crates/ovm --bin ovm
+cargo install --path crates/ovm-cli --bin ovm
 ```
 
 Then add the shim directory to PATH once:
@@ -45,7 +45,7 @@ ovm lock                   # write ovm.lock
 ## Repository layout
 
 - `crates/ovm-core/` — core library: config, plugins, resolution, lockfile.
-- `crates/ovm/` — `ovm` CLI binary and shim dispatch.
+- `crates/ovm-cli/` — `ovm` CLI binary and shim dispatch.
 - `packages/landing/` — static Next.js landing site.
 - `assets/` — branding sources and generated images.
 - `docs/` — product and engineering specification.

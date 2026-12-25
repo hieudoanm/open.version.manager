@@ -74,7 +74,7 @@ const FEATURES: Feature[] = [
 
 const INSTALL_LINES = [
   '$ git clone https://github.com/hieudoanm/open.version.manager',
-  '$ cd open.version.manager && cargo install --path crates/ovm --bin ovm',
+  '$ cd open.version.manager && cargo install --path crates/ovm-cli --bin ovm',
   '$ ovm install node@22 python@3.13',
   '    installed node 22.14.0 → ~/.ovm/installs/node/22.14.0',
   '    installed python 3.13.1 → ~/.ovm/installs/python/3.13.1',

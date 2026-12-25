@@ -2,19 +2,20 @@
 
 ## Phase 1 — scaffold (this commit)
 
-- Workspace + crates `ovm-core`/`ovm` with config, plugins, resolution,
+- Workspace + crates `ovm-core`/`ovm-cli` with config, plugins, resolution,
   lockfile, CLI commands, shim dispatch
 - Landing shell (adapted shared molecules), docs series, CI workflows, assets
   pipeline
 
-## Phase 2 — real installs
+## Phase 2 — real installs (in progress)
 
-- Plugin fetchers per `PluginKind`: archive download (ureq/reqwest + tar/zip
-  extraction) for builtin tools; `source` command runner; checksum verification
-  (sha256) recorded into `ovm.lock`
-- `ovm install` creates `bin/` entries + `~/.ovm/shims/` links
-- `ovm outdated` / `ovm upgrade` / `ovm uninstall` / `ovm prune`
-- Version listing via `versions_url` (JSON index per plugin)
+- Done: dedicated Node.js, Go, Python 3, Rust, Java, Kotlin, Bun, Deno and Ruby
+  installers with SHA-256 verification (Ruby compiles via ruby-build),
+  `~/.ovm/shims/` creation, `ovm uninstall`, nvm-style aliases, runtime-specific
+  version files and `ls-remote`
+- Remaining: generic plugin fetchers per `PluginKind` (archive, source command
+  runner), checksums recorded into `ovm.lock`, `outdated`/`upgrade`/`prune`,
+  generic version listing via `versions_url`
 
 ## Phase 3 — ecosystem
 

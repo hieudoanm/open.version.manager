@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 pub struct UserConfig {
     /// tool name → version requirement (e.g. `node = "22"`).
     pub tools: BTreeMap<String, String>,
+    /// tool name → alias name → version requirement.
+    pub aliases: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 impl UserConfig {
@@ -34,6 +36,34 @@ impl UserConfig {
 
     pub fn get(&self, tool: &str) -> Option<&str> {
         self.tools.get(tool).map(String::as_str)
+    }
+
+    pub fn set_alias(&mut self, tool: &str, name: &str, req: &str) {
+        self.aliases
+            .entry(tool.to_string())
+            .or_default()
+            .insert(name.to_string(), req.to_string());
+    }
+
+    pub fn get_alias(&self, tool: &str, name: &str) -> Option<&str> {
+        self.aliases
+            .get(tool)
+            .and_then(|aliases| aliases.get(name))
+            .map(String::as_str)
+    }
+
+    pub fn remove_alias(&mut self, tool: &str, name: &str) -> bool {
+        self.aliases
+            .get_mut(tool)
+            .is_some_and(|aliases| aliases.remove(name).is_some())
+    }
+
+    pub fn aliases_for(&self, tool: &str) -> impl Iterator<Item = (&str, &str)> {
+        self.aliases.get(tool).into_iter().flat_map(|aliases| {
+            aliases
+                .iter()
+                .map(|(name, req)| (name.as_str(), req.as_str()))
+        })
     }
 }
 
@@ -65,6 +95,9 @@ impl ProjectConfig {
             if tv_path.is_file() {
                 return Self::load_tool_versions(&tv_path);
             }
+            if let Some(config) = Self::load_runtime_version_files(ancestor)? {
+                return Ok(config);
+            }
         }
         Ok(Self::default())
     }
@@ -92,6 +125,59 @@ impl ProjectConfig {
             pins,
             path: Some(path.to_path_buf()),
         })
+    }
+
+    fn load_runtime_version_files(dir: &Path) -> Result<Option<Self>, ConfigError> {
+        let files: &[(&str, &str)] = &[
+            (".nvmrc", "node"),
+            (".node-version", "node"),
+            (".python-version", "python"),
+            (".go-version", "go"),
+            (".rust-toolchain", "rust"),
+            ("rust-toolchain.toml", "rust"),
+        ];
+        let mut pins = Vec::new();
+        let mut first_path = None;
+        for (file_name, tool) in files {
+            let path = dir.join(file_name);
+            if !path.is_file() {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path)?;
+            let req = if *file_name == "rust-toolchain.toml" {
+                parse_rust_toolchain_toml(&text)
+            } else {
+                text.lines()
+                    .map(str::trim)
+                    .find(|line| !line.is_empty() && !line.starts_with('#'))
+                    .map(ToOwned::to_owned)
+            };
+            if let Some(req) = req {
+                if pins.iter().any(|pin: &Pin| pin.tool == *tool) {
+                    continue;
+                }
+                let req = req
+                    .trim_start_matches('v')
+                    .trim_start_matches("go")
+                    .trim_start_matches("python-")
+                    .replace("lts/*", "lts");
+                if first_path.is_none() {
+                    first_path = Some(path);
+                }
+                pins.push(Pin {
+                    tool: (*tool).to_string(),
+                    req,
+                });
+            }
+        }
+        if pins.is_empty() {
+            Ok(None)
+        } else {
+            Ok(Some(Self {
+                pins,
+                path: first_path,
+            }))
+        }
     }
 
     fn load_tool_versions(path: &Path) -> Result<Self, ConfigError> {
@@ -124,6 +210,23 @@ impl ProjectConfig {
     }
 }
 
+fn parse_rust_toolchain_toml(text: &str) -> Option<String> {
+    text.lines().find_map(|line| {
+        let line = line.split('#').next()?.trim();
+        let (key, value) = line.split_once('=')?;
+        if key.trim() != "channel" {
+            return None;
+        }
+        Some(
+            value
+                .trim()
+                .trim_matches('"')
+                .trim_matches('\'')
+                .to_string(),
+        )
+    })
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
     #[error("io error: {0}")]
@@ -145,8 +248,11 @@ mod tests {
         let mut cfg = UserConfig::default();
         cfg.set("node", "22");
         cfg.save(&path).unwrap();
+        cfg.set_alias("node", "work", "22.14.0");
+        cfg.save(&path).unwrap();
         let loaded = UserConfig::load(&path).unwrap();
         assert_eq!(loaded.get("node"), Some("22"));
+        assert_eq!(loaded.get_alias("node", "work"), Some("22.14.0"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -177,6 +283,26 @@ mod tests {
         let cfg = ProjectConfig::discover(&dir.join("sub")).unwrap();
         assert_eq!(cfg.get("node"), Some("22"));
         assert_eq!(cfg.get("python"), Some("~3.13"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn runtime_version_files_are_project_pins() {
+        let dir = std::env::temp_dir().join(format!("ovm-nvmrc-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join(".nvmrc"), "v22\n").unwrap();
+        std::fs::write(dir.join(".python-version"), "3.12\n").unwrap();
+        std::fs::write(dir.join(".go-version"), "go1.23\n").unwrap();
+        std::fs::write(
+            dir.join("rust-toolchain.toml"),
+            "[toolchain]\nchannel = \"stable\"\n",
+        )
+        .unwrap();
+        let cfg = ProjectConfig::discover(&dir.join("sub")).unwrap();
+        assert_eq!(cfg.get("node"), Some("22"));
+        assert_eq!(cfg.get("python"), Some("3.12"));
+        assert_eq!(cfg.get("go"), Some("1.23"));
+        assert_eq!(cfg.get("rust"), Some("stable"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

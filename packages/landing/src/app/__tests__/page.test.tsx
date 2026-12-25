@@ -31,7 +31,7 @@ describe('HomePage', () => {
   it('shows real build commands in the install terminal', () => {
     const { container } = render(<HomePage />);
     expect(container.textContent).toContain(
-      'cargo install --path crates/ovm --bin ovm'
+      'cargo install --path crates/ovm-cli --bin ovm'
     );
     expect(container.textContent).toContain('ovm install node@22');
     expect(container.textContent).toContain('ovm use node@22');

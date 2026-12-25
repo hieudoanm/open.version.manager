@@ -13,7 +13,7 @@
   `x86_64-unknown-linux-gnu`, `aarch64-apple-darwin`, `x86_64-apple-darwin`,
   `x86_64-pc-windows-msvc` and attaches binaries + checksums to a GitHub release
   (see `RELEASE.md` for asset names).
-- Users install via `cargo install --path crates/ovm --bin ovm` or a release
+- Users install via `cargo install --path crates/ovm-cli --bin ovm` or a release
   binary; state root is `$OVM_HOME`/`~/.ovm`.
 
 ## Versioning

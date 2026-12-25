@@ -11,12 +11,19 @@ static-export landing site.
 
 - `crates/ovm-core/` — `ovm-core` library: `version` (parsed versions +
   requirement matching), `paths` (`$OVM_HOME`/`~/.ovm` layout), `config`
-  (`.ovm.toml` + `.tool-versions` project pins, `config.toml` user defaults),
+  (`.ovm.toml`, `.tool-versions` and runtime-specific files such as `.nvmrc` project pins, `config.toml` user defaults),
   `plugin` (builtin + TOML custom plugin registry), `resolve` (project → user
   resolution), `lockfile` (`ovm.lock`). Own `AGENTS.md`.
-- `crates/ovm/` — `ovm` package: `src/lib.rs` clap command implementations,
-  `src/main.rs` thin binary + shim dispatch (argv[0] stem matching a plugin
-  executable re-dispatches to `ovm shim <tool>`). Own `AGENTS.md`.
+- `crates/ovm-cli/` — `ovm-cli` package: `src/lib.rs` clap command
+  implementations, `src/fetch.rs` runtime download/install/execution backends
+  (Node.js, Go, Python 3, Rust, Java, Kotlin, Bun, Deno, Ruby), `src/main.rs`
+  thin binary + shim dispatch
+  (argv[0] stem matching a plugin executable re-dispatches to `ovm shim <tool>`).
+  Own `AGENTS.md`.
+- `packages/apps/desktop/rune/` — `ovm-desktop` package, `openvm` binary:
+  native Rune/rune-kit console over `ovm-core` + `ovm-cli`'s `fetch` module.
+  Standalone crate (excluded from the workspace, own `Cargo.lock`). Own
+  `AGENTS.md`.
 - `packages/landing/` — `@open.version.manager/landing`, Next.js 16 static
   export → GitHub Pages at `/open.version.manager`. Own `AGENTS.md`.
 - `assets/` — canonical branding SVGs (`PiStack` glyph) + generated PNGs;

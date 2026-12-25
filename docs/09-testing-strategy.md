@@ -11,7 +11,7 @@
 - **Resolution tests** (`resolve.rs`) cover precedence: project pin beats user
   default; highest satisfying installed version; unpinned error.
 - `main.rs` shim dispatch is verified by smoke
-  (`OVM_HOME=/tmp/ovm cargo run -p ovm -- doctor`) — argv rewriting is thin
+  (`OVM_HOME=/tmp/ovm cargo run -p ovm-cli -- doctor`) — argv rewriting is thin
   enough to leave untested.
 
 ## Gates

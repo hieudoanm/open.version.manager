@@ -7,7 +7,7 @@ written in Rust, plus a Next.js static landing site.
 
 - `crates/ovm-core/` — core library (`ovm-core`): config, plugin registry,
   version resolution, lockfiles.
-- `crates/ovm/` — `ovm` binary and library: clap CLI, shim dispatch.
+- `crates/ovm-cli/` — `ovm` binary and library: clap CLI, shim dispatch.
 - `packages/landing/` — Next.js static-export site
   (`@open.version.manager/landing`).
 - `assets/` — canonical branding SVGs and generated PNGs.

@@ -1,0 +1,49 @@
+# AGENTS.md — crates/ovm-cli
+
+`ovm-cli` package — the OpenVM CLI (`ovm` binary + `ovm_cli` library). Root
+`AGENTS.md` conventions apply.
+
+## Structure
+
+- `src/lib.rs` — `ovm_cli` library: `Cli`/`Commands` clap definitions and all
+  command implementations (`setup`, `install`, `use`, `uninstall`, `alias`, `unalias`,
+  `list`, `ls-remote`, `current`, `lock`, `which`, `plugins`, `doctor`, plus
+  hidden `shim` plumbing). `parse_spec()` splits `tool@version`; alternating
+  `tool version` pairs are accepted for nvm-compatible invocations.
+- `src/fetch.rs` — runtime installers and network/archive behavior. Builtins:
+  Node.js (`nodejs.org`), Go (`go.dev`/`dl.google.com`), Python 3
+  (`python-build-standalone`), Rust (an OVM-local rustup bootstrap), Java
+  (Adoptium), Kotlin (JetBrains release archives), Bun and Deno (GitHub
+  release binaries) and Ruby (`ruby-build` source compile via
+  `RUBY_BUILD_DEFINITIONS`). Swift is registered but refuses install — toolchains
+  belong to swiftly. Archives
+  are extracted into `installs/<tool>/<version>` and SHA-256-verified where the
+  upstream publishes a digest. This module also owns shim creation and process
+  execution, including rustup dispatch and Python `python`/`pip` fallbacks.
+- `src/main.rs` — thin `ovm` binary: argv[0] stem matching a plugin executable
+  re-dispatches to `ovm shim <tool>` before clap parsing.
+
+## Commands
+
+```bash
+cargo run -p ovm-cli -- --help
+cargo test -p ovm-cli
+cargo clippy -p ovm-cli --all-targets -- -D warnings
+```
+
+## Rules
+
+- `main.rs` stays a thin shim dispatcher — no command logic there; all behavior
+  lives in `lib.rs`/`fetch.rs`/`ovm-core` so it stays testable.
+- Shim dispatch must not break real `ovm` subcommands: the argv rewrite only
+  fires when argv[0]'s stem is a known tool and argv[1] is not a subcommand.
+- User-facing strings use `ovm` (binary) / `OpenVM` (product); paths use
+  `$OVM_HOME`/`~/.ovm`, config `.ovm.toml`, lock `ovm.lock`.
+- Network I/O belongs in `src/fetch.rs` (the CLI crate), never in `ovm-core`.
+  Prefer upstream checksums/signatures and fail closed on checksum mismatch.
+- Keep both spec forms working: `ovm install node@22` and `ovm install node 22`.
+
+## Validation
+
+`cargo test -p ovm-cli` + clippy `-D warnings` + fmt clean; manual smoke:
+`OVM_HOME=/tmp/ovm cargo run -p ovm-cli -- doctor`.

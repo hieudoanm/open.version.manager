@@ -18,7 +18,7 @@ switches between them instantly through shims.
 ```sh
 git clone https://github.com/hieudoanm/open.version.manager
 cd open.version.manager
-cargo install --path crates/ovm --bin ovm
+cargo install --path crates/ovm-cli --bin ovm
 ```
 
 Prebuilt binaries are published on the GitHub releases page.
@@ -50,11 +50,24 @@ utilities. Custom plugins can be defined in TOML for anything else.
 Yes. MIT licensed, built from source with Cargo. No accounts, telemetry or
 cloud services — everything runs locally.
 
+## Documentation
+
+- [OpenVM documentation](https://hieudoanm.github.io/open.version.manager/docs/)
+- [Installation](https://hieudoanm.github.io/open.version.manager/docs/getting-started/installation/)
+- [Quickstart](https://hieudoanm.github.io/open.version.manager/docs/getting-started/quickstart/)
+- [Version resolution](https://hieudoanm.github.io/open.version.manager/docs/concepts/resolution/)
+- [Plugins](https://hieudoanm.github.io/open.version.manager/docs/concepts/plugins/)
+- [Shims](https://hieudoanm.github.io/open.version.manager/docs/concepts/shims/)
+- [CLI reference](https://hieudoanm.github.io/open.version.manager/docs/guides/cli-reference/)
+- [Configuration](https://hieudoanm.github.io/open.version.manager/docs/guides/configuration/)
+- [Lockfiles](https://hieudoanm.github.io/open.version.manager/docs/guides/lockfile/)
+- [Custom plugins](https://hieudoanm.github.io/open.version.manager/docs/guides/custom-plugins/)
+
 ## Repository layout
 
 - `crates/ovm-core` — library: config parsing, registry, version
   resolution, install/cache logic
-- `crates/ovm` — `ovm` binary (clap) and shim dispatcher
+- `crates/ovm-cli` — `ovm` binary (clap) and shim dispatcher
 - `packages/landing` — Next.js static-export site deployed to GitHub Pages
 - `docs/` — numbered product/engineering specification
 

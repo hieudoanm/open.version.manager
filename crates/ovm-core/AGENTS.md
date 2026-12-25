@@ -13,10 +13,12 @@ conventions apply.
   `config.toml`, `installs/<tool>/<version>/bin`, `shims/`, `plugins/`,
   `ovm.lock` locations.
 - `src/config.rs` — `UserConfig` (`config.toml` `[tools]` table),
-  `ProjectConfig` (`.ovm.toml` `[tools]` or asdf-compatible `.tool-versions`,
-  nearest ancestor wins).
+  `ProjectConfig` (`.ovm.toml` `[tools]`, asdf-compatible `.tool-versions`, and
+  runtime files such as `.nvmrc`/`.python-version`; nearest ancestor wins).
 - `src/plugin.rs` — `Registry`: builtin plugins (node, python, go, rust, java,
-  ruby) + custom `plugins/*.toml`; `PluginKind` = Download/Source/System.
+  kotlin, swift, bun, deno, ruby) + custom `plugins/*.toml`; `PluginKind` =
+  Download/Source/System. Registry presence is metadata only — `ovm-cli` decides
+  which builtins have real installers.
 - `src/resolve.rs` — `resolve()`: project pin → user default →
   `ResolveError::Unpinned`; picks the highest satisfying installed version.
 - `src/lockfile.rs` — `ovm.lock` TOML: tool → version/checksum/url.

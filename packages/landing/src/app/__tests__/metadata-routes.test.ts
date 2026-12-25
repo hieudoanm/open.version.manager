@@ -6,10 +6,16 @@ import robots from '../robots';
 import sitemap from '../sitemap';
 
 describe('sitemap', () => {
-  it('contains the canonical home route exactly once', () => {
+  it('lists the home route first, then docs routes without duplicates', () => {
     const entries: MetadataRoute.Sitemap = sitemap();
     const urls = entries.map((entry) => entry.url);
-    expect(urls).toEqual(['https://hieudoanm.github.io/open.version.manager/']);
+    expect(urls[0]).toBe('https://hieudoanm.github.io/open.version.manager/');
+    expect(urls).toContain(
+      'https://hieudoanm.github.io/open.version.manager/docs/'
+    );
+    expect(urls).toContain(
+      'https://hieudoanm.github.io/open.version.manager/docs/guides/cli-reference/'
+    );
     expect(new Set(urls).size).toBe(urls.length);
     expect(entries[0]).toMatchObject({
       changeFrequency: 'weekly',

@@ -21,12 +21,21 @@ Python, Go, Rust and other tools from a single fast CLI.
 OpenVM is local-first. It has no accounts, analytics, telemetry or cloud
 services — versions are downloaded once into `~/.ovm` and resolved locally.
 
+## Documentation
+
+- [OpenVM documentation](https://hieudoanm.github.io/open.version.manager/docs/)
+- [Installation](https://hieudoanm.github.io/open.version.manager/docs/getting-started/installation/)
+- [Quickstart](https://hieudoanm.github.io/open.version.manager/docs/getting-started/quickstart/)
+- [CLI reference](https://hieudoanm.github.io/open.version.manager/docs/guides/cli-reference/)
+- [Configuration](https://hieudoanm.github.io/open.version.manager/docs/guides/configuration/)
+- [Custom plugins](https://hieudoanm.github.io/open.version.manager/docs/guides/custom-plugins/)
+
 ## Build from source
 
 ```sh
 git clone https://github.com/hieudoanm/open.version.manager
 cd open.version.manager
-cargo install --path crates/ovm --bin ovm
+cargo install --path crates/ovm-cli --bin ovm
 ```
 
 Quick start:

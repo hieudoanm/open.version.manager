@@ -73,21 +73,37 @@ impl Registry {
         let entries: &[(&str, &[&str], &str)] = &[
             (
                 "node",
-                &["node", "npm", "npx"],
+                &["node", "npm", "npx", "corepack"],
                 "https://nodejs.org/dist/v{version}/",
             ),
             (
                 "python",
-                &["python", "python3", "pip"],
+                &["python", "python3", "pip", "pip3"],
                 "https://www.python.org/",
             ),
-            ("go", &["go"], "https://go.dev/dl/"),
+            ("go", &["go", "gofmt"], "https://go.dev/dl/"),
             (
                 "rust",
-                &["cargo", "rustc"],
+                &["cargo", "rustc", "rustfmt", "rustdoc"],
                 "https://static.rust-lang.org/dist/",
             ),
             ("java", &["java", "javac"], "https://adoptium.net/"),
+            (
+                "kotlin",
+                &["kotlin", "kotlinc"],
+                "https://github.com/JetBrains/kotlin/releases",
+            ),
+            ("swift", &["swift", "swiftc"], "https://www.swift.org/"),
+            (
+                "bun",
+                &["bun", "bunx"],
+                "https://github.com/oven-sh/bun/releases",
+            ),
+            (
+                "deno",
+                &["deno"],
+                "https://github.com/denoland/deno/releases",
+            ),
             ("ruby", &["ruby", "gem"], "https://www.ruby-lang.org/"),
         ];
         for (name, exes, versions_url) in entries {

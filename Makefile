@@ -42,7 +42,7 @@ assets:
 check: cli-check landing-check
 
 install:
-	cargo install --path crates/ovm --bin ovm
+	cargo install --path crates/ovm-cli --bin ovm
 
 release:
 	gh release create latest --generate-notes

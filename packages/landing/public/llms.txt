@@ -20,8 +20,29 @@
 ```sh
 git clone https://github.com/hieudoanm/open.version.manager
 cd open.version.manager
-cargo install --path crates/ovm --bin ovm
+cargo install --path crates/ovm-cli --bin ovm
 ```
+
+## Documentation
+
+### getting-started
+
+- [Installation](https://hieudoanm.github.io/open.version.manager/docs/getting-started/installation/)
+- [Quickstart](https://hieudoanm.github.io/open.version.manager/docs/getting-started/quickstart/)
+### concepts
+
+- [Version resolution](https://hieudoanm.github.io/open.version.manager/docs/concepts/resolution/)
+- [Plugins](https://hieudoanm.github.io/open.version.manager/docs/concepts/plugins/)
+- [Shims](https://hieudoanm.github.io/open.version.manager/docs/concepts/shims/)
+### guides
+
+- [CLI reference](https://hieudoanm.github.io/open.version.manager/docs/guides/cli-reference/)
+- [Configuration](https://hieudoanm.github.io/open.version.manager/docs/guides/configuration/)
+- [Lockfiles](https://hieudoanm.github.io/open.version.manager/docs/guides/lockfile/)
+- [Custom plugins](https://hieudoanm.github.io/open.version.manager/docs/guides/custom-plugins/)
+### overview
+
+- [OpenVM documentation](https://hieudoanm.github.io/open.version.manager/docs/)
 
 ## Pages
 

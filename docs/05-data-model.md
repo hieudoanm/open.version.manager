@@ -9,10 +9,15 @@ All schemas are TOML unless noted. State lives under `$OVM_HOME` (default
 [tools]
 node = "22"
 python = "~3.13"
+
+[aliases.node]
+default = "22"
+work = "22.14.0"
 ```
 
-`UserConfig { tools: BTreeMap<String, String> }` — requirement strings, not
-resolved versions.
+`UserConfig { tools, aliases }` — requirement strings, not resolved versions.
+Aliases are expanded before requirement matching; the `default` alias is used
+when a tool has no direct user default.
 
 ## `.ovm.toml` — project pins
 
@@ -23,7 +28,9 @@ python = "3.13"
 ```
 
 Equivalent asdf-style `.tool-versions` (nearest ancestor wins; `.ovm.toml` is
-checked first in each directory):
+checked first in each directory). Runtime-specific files `.nvmrc`,
+`.node-version`, `.python-version`, `.go-version`, `.rust-toolchain` and
+`rust-toolchain.toml` are recognized as single-tool project pins:
 
 ```text
 node 22.14.0
@@ -68,7 +75,7 @@ url = "https://nodejs.org/dist/v22.14.0/…"
 | `22.14.0`      | exactly `22.14.0`                 |
 | `>=20`         | `>= 20.0.0`                       |
 | `~3.12`        | `>=3.12.0`, same major+minor line |
-| `latest` / `*` | unpinned — resolves to itself     |
+| `latest` / `lts` | highest installed numeric version locally |
 
 Versions parse `v`-prefixes and `-pre`/`+build` suffixes; ordering is numeric
 per dotted component.

@@ -1,11 +1,13 @@
-pub mod download;
-pub mod installer;
-pub mod layout;
-pub mod project;
-pub mod remote;
-pub mod shims;
-pub mod state;
-pub mod tool;
+pub mod config;
+pub mod lockfile;
+pub mod paths;
+pub mod plugin;
+pub mod resolve;
+pub mod version;
 
-pub use layout::Layout;
-pub use tool::Tool;
+pub use config::{ProjectConfig, UserConfig};
+pub use lockfile::Lockfile;
+pub use paths::OpenVmPaths;
+pub use plugin::{Plugin, PluginKind, Registry};
+pub use resolve::{Resolution, ResolutionSource, ResolveError, resolve};
+pub use version::{Version, VersionError};

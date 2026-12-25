@@ -9,8 +9,9 @@ from a single fast CLI.
 
 ## What it does
 
-- `ovm install node@22 python@3.13` — install tool versions from builtin or
-  custom TOML plugins
+- `ovm install node@22 python@3.13` — install checksum-verified Node.js,
+  Python 3, Go, Rust, Java, Kotlin, Bun, Deno and Ruby toolchains (Swift is
+  registered but delegates to swiftly)
 - `ovm use node@22` / `ovm use --path node@22` — set global defaults or pin
   per-project in `.ovm.toml` (or `.tool-versions`)
 - Shims on PATH dispatch every tool invocation to the resolved version — project
@@ -24,7 +25,7 @@ from a single fast CLI.
 open.version.manager/
 ├── crates/
 │   ├── ovm-core/      # library: config, plugin registry, resolution, lockfile
-│   └── ovm/           # `ovm` binary + library (clap CLI, shim dispatch)
+│   └── ovm-cli/       # `ovm` binary + library (clap CLI, shim dispatch)
 ├── packages/
 │   └── landing/       # Next.js static-export site → GitHub Pages
 ├── assets/            # branding SVG sources + generated PNGs
@@ -35,13 +36,17 @@ open.version.manager/
 ## Quick start
 
 ```sh
-cargo install --path crates/ovm --bin ovm   # or use a release binary
+cargo install --path crates/ovm-cli --bin ovm   # or use a release binary
 export PATH="$HOME/.ovm/shims:$PATH"        # once, in your shell profile
 
+ovm setup                                   # create shims; add the printed PATH line once
 ovm doctor
-ovm install node@22
-ovm use node@22
+ovm install node 22                         # node@22 also works
+ovm use node 22
+ovm alias node default 22                   # optional nvm-style default
 node --version                              # via shim
+
+ovm install go 1.23 python 3.12 rust stable
 ```
 
 ## Commands
