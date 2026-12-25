@@ -9,20 +9,30 @@ See `docs/02-features.md` for the command table. Contract details:
   fetchers install Node.js, Go, Python 3, Rust, Java (Adoptium), Kotlin
   (JetBrains releases), Bun and Deno (GitHub release binaries) and Ruby
   (ruby-build source compile); `swift` resolves but refuses install with a
-  pointer
-  to swiftly; unknown tools still create `installs/<tool>/<req>` with a
-  warning that no plugin provides fetch metadata.
+  pointer to swiftly. Unknown tools fail closed because custom plugin kinds are
+  metadata-only until generic fetchers land.
 - `ovm use`/`install` accept a bare tool in a project containing a recognized
   version file (for example `.nvmrc` for Node.js).
 - `ovm use --path` merges into an existing `.ovm.toml` `[tools]` table without
   clobbering other keys.
 - All commands honor `OVM_HOME`; `ovm doctor` prints the resolved paths.
+- `list`, `ls-remote`, `current`, `which`, `doctor`, `outdated`, `plugins` and
+  `bench` honor the global `--json` flag. JSON schema is additive: consumers
+  should ignore unknown fields.
+- `ovm upgrade` accepts `tool`, `tool@requirement` or `tool requirement`.
+  `--all` selects pinned/installed tools; independent installs execute in
+  parallel and failures are summarized after all jobs finish.
+- `ovm sync` reads `ovm.lock` in the current directory only. Locked checksums
+  and source URLs are compared with `.ovm-provenance.toml`; mismatch is an
+  error even if the runtime is already present.
+- `OVM_MIRROR` rewrites download origins while preserving paths;
+  `OVM_OFFLINE=1` forbids uncached downloads.
 - Exit codes: `0` success, `1` usage/resolution/exec failure.
 
 ## Shim protocol
 
-- `ovm` invoked with argv[0] stem matching a plugin executable and argv[1] not
-  an `ovm` subcommand → treated as `ovm shim <stem> <args…>`.
+- `ovm` invoked with argv[0] stem matching a plugin executable → treated as
+  `ovm shim <stem> <args…>`, regardless of the runtime arguments that follow.
 - `ovm shim` resolves via `ovm-core::resolve`, then execs the resolved executable (directly from `<install>/bin`, or through the OVM-local rustup for Rust)
   propagating stdio and exit status.
 - Missing install → stderr hint `ovm install <tool>@<version>`, exit 1.
@@ -32,7 +42,7 @@ See `docs/02-features.md` for the command table. Contract details:
 See `docs/05-data-model.md`. `PluginKind`:
 
 - `Download { url_template }` — metadata for future generic archive fetchers;
-  the four builtin runtimes currently use dedicated fetcher implementations
+  builtin runtimes currently use dedicated fetcher implementations
 - `Source { command }` — argv template run in a build dir
 - `System` — delegate to OS package manager (metadata only for now)
 
@@ -46,3 +56,13 @@ pub enum ResolutionSource { Project, User, Explicit }
 
 `available` is the caller-supplied list of installed versions (keeps the crate
 free of implicit filesystem scans beyond config discovery).
+
+
+## MCP surface
+
+`ovm mcp` implements MCP JSON-RPC over stdio with `Content-Length` framing.
+Supported methods are `initialize`, `ping`, `tools/list` and `tools/call`.
+Tool names and payloads are documented in `docs/02-features.md`; tool results
+are returned as MCP text content containing JSON. Install and sync are real
+side-effecting operations and clients should require user confirmation before
+calling them.

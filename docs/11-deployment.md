@@ -18,7 +18,9 @@
 - Users install the CLI via `cargo install --path crates/ovm-cli --bin ovm` or
   `scripts/install.sh`; on macOS the installer also mounts the desktop DMG and
   installs `OVM Desktop.app` under `/Applications` or `~/Applications`. State
-  root is `$OVM_HOME`/`~/.ovm`.
+  root is `$OVM_HOME`/`~/.ovm`. `ovm self-update` consumes these release assets
+  and `SHA256SUMS`; Windows self-update remains disabled because a running
+  executable cannot replace itself on that platform.
 
 ## Versioning
 

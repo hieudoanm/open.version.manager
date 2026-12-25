@@ -25,14 +25,16 @@ runtime means another tool to learn.
 
 ## Non-goals (v1)
 
-- No GUI/TUI beyond plain CLI output
+- No cloud-hosted control plane or managed desktop service
 - No cloud sync, accounts or telemetry
 - No automatic tool building from arbitrary source beyond plugin-defined
   commands
-- No Windows service integration or shell-hook automation beyond PATH shims
+- No Windows service integration or shell-hook automation beyond PATH shims;
+  Windows runtime support is initial/experimental rather than fully validated
 
 ## Success criteria
 
 - `cargo install`-able in under a minute; sub-10ms shim resolution
-- All state under `$OVM_HOME`/`~/.ovm`; zero writes outside it
+- Runtime state under `$OVM_HOME`/`~/.ovm`; project files are written only by
+  explicit pin/lock commands
 - Resolution semantics covered by unit tests in `ovm-core`

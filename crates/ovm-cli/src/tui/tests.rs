@@ -128,6 +128,80 @@ fn uninstall_requires_confirmation() {
 }
 
 #[test]
+fn search_filters_visible_tools() {
+    let (root, paths, cwd) = fixture("search");
+    let mut app = App::new(paths, cwd);
+    assert!(app.visible_indices().len() > 1);
+    handle_key(&mut app, KeyCode::Char('/'));
+    for ch in "node".chars() {
+        handle_key(&mut app, KeyCode::Char(ch));
+    }
+    assert_eq!(app.visible_indices().len(), 1);
+    assert_eq!(
+        app.selected_row().map(|row| row.name.as_str()),
+        Some("node")
+    );
+    handle_key(&mut app, KeyCode::Enter);
+    assert_eq!(app.mode, super::model::InputMode::Normal);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn marked_versions_use_bulk_uninstall_confirmation() {
+    let (root, paths, cwd) = fixture("bulk");
+    let mut app = App::new(paths, cwd);
+    select_node(&mut app);
+    assert_eq!(handle_key(&mut app, KeyCode::Char('m')), None);
+    assert_eq!(app.marked.len(), 1);
+    assert_eq!(handle_key(&mut app, KeyCode::Char('x')), None);
+    assert!(matches!(
+        app.mode,
+        super::model::InputMode::ConfirmBulkUninstall { ref items } if items.len() == 1
+    ));
+    assert!(matches!(
+        handle_key(&mut app, KeyCode::Char('y')),
+        Some(super::model::Job::UninstallMany { ref items }) if items.len() == 1
+    ));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn remote_filter_excludes_prereleases_in_stable_mode() {
+    let (root, paths, cwd) = fixture("remote-filter");
+    let mut app = App::new(paths, cwd);
+    app.set_remote("node".into(), vec!["22.11.0".into(), "23.0.0-rc.1".into()]);
+    let stable: Vec<&str> = app
+        .filtered_remote_versions()
+        .into_iter()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(stable, vec!["22.11.0"]);
+    app.cycle_remote_filter();
+    assert_eq!(app.filtered_remote_versions().len(), 2);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn operation_log_scrolls_from_latest_entry() {
+    let (root, paths, cwd) = fixture("log-scroll");
+    let mut app = App::new(paths, cwd);
+    for index in 0..8 {
+        app.log(format!("operation {index}"));
+    }
+    handle_key(&mut app, KeyCode::Char('l'));
+    assert!(app.show_log);
+    assert_eq!(app.log_scroll, 0);
+    handle_key(&mut app, KeyCode::Char('k'));
+    handle_key(&mut app, KeyCode::Char('k'));
+    assert_eq!(app.log_scroll, 2);
+    handle_key(&mut app, KeyCode::Char('j'));
+    assert_eq!(app.log_scroll, 1);
+    app.log("new operation".into());
+    assert_eq!(app.log_scroll, 0);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
 fn visible_range_keeps_cursor_inside_scrolling_window() {
     assert_eq!(super::render::visible_range(4, 3, 10), 0..4);
     assert_eq!(super::render::visible_range(20, 0, 5), 0..5);
@@ -139,7 +213,7 @@ fn visible_range_keeps_cursor_inside_scrolling_window() {
 fn render_draws_tools_versions_and_help() {
     let (root, paths, cwd) = fixture("render");
     let app = App::new(paths, cwd);
-    let backend = TestBackend::new(100, 30);
+    let backend = TestBackend::new(180, 30);
     let mut terminal = Terminal::new(backend).unwrap();
     terminal.draw(|frame| draw(frame, &app)).unwrap();
     let text: String = terminal

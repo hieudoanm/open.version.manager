@@ -10,10 +10,15 @@
 - `--help` text is the documentation; hidden commands (`shim`, `exec`) are
   `#[command(hide = true)]`.
 - `ovm tui` is a ratatui alternate-screen interface: left tool table, right
-  detail/version panes, monochrome with cyan focus. It is local-first; installs
-  and uninstalls run on background threads. Keys: `j/k`/arrows move, `Tab`
-  changes focus, `i` enters a version requirement, `x` confirms uninstall,
-  `u` sets a user default, `p` writes a project pin, `r` refreshes, `q` exits.
+  detail plus installed/remote panes, monochrome with cyan focus. It is
+  local-first; network and uninstall operations run on background threads and
+  report stage-level progress in the operation log. Keys: `j/k`/arrows move,
+  `Tab` cycles focus, `/` filters tools, `v` loads remote versions, `f` cycles
+  stable/all/compatible remote filters, `Enter` installs the selected remote
+  version, `i` enters a version requirement, `m` marks a version, `x` confirms
+  single or bulk uninstall, `d` toggles doctor, `l` opens a scrollable operation log, `c` requests cooperative
+  cancellation, `u` sets a user default, `p` writes a project pin, `r`
+  refreshes, `q` exits.
 
 ## Landing (`packages/landing`)
 
@@ -32,3 +37,10 @@
 
 Real CLI output in demos, obvious primary CTA, tabular numerals, purposeful
 animation only.
+
+
+## Desktop diagnostics
+
+OVM Desktop exposes the same core diagnostic report through its Doctor button:
+state paths, plugin count, shim count, broken shims and whether the shim
+directory is on `PATH`. The sidebar and detail panes scroll independently.

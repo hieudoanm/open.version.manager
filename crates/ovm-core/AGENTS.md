@@ -21,7 +21,8 @@ conventions apply.
   which builtins have real installers.
 - `src/resolve.rs` — `resolve()`: project pin → user default →
   `ResolveError::Unpinned`; picks the highest satisfying installed version.
-- `src/lockfile.rs` — `ovm.lock` TOML: tool → version/checksum/url.
+- `src/lockfile.rs` — `ovm.lock` TOML: tool → exact version plus optional
+  checksum/url provenance consumed by `ovm sync`.
 
 ## Commands
 

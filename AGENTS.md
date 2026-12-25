@@ -15,7 +15,8 @@ static-export landing site.
   `plugin` (builtin + TOML custom plugin registry), `resolve` (project → user
   resolution), `lockfile` (`ovm.lock`). Own `AGENTS.md`.
 - `crates/ovm-cli/` — `ovm-cli` package: `src/lib.rs` clap command
-  implementations, `src/tui/` ratatui terminal UI, `src/fetch.rs` runtime
+  implementations, `src/report.rs` shared inventory/doctor/outdated data,
+  `src/mcp.rs` stdio MCP server, `src/tui/` ratatui terminal UI, `src/fetch.rs` runtime
   download/install/execution backends
   (Node.js, Go, Python 3, Rust, Java, Kotlin, Bun, Deno, Ruby), `src/main.rs`
   thin binary + shim dispatch
@@ -23,7 +24,7 @@ static-export landing site.
   Own `AGENTS.md`.
 - `packages/apps/desktop/rune/` — `ovm-desktop` package and binary (`OVM
   Desktop` display name): native Rune/rune-kit console over `ovm-core` +
-  `ovm-cli`'s `fetch` module. Standalone crate (excluded from the workspace,
+  `ovm-cli`'s `fetch`/`report` modules. Standalone crate (excluded from the workspace,
   own `Cargo.lock`). Own `AGENTS.md`.
 - `packages/landing/` — `@open.version.manager/landing`, Next.js 16 static
   export → GitHub Pages at `/open.version.manager`. Own `AGENTS.md`.
@@ -69,6 +70,8 @@ make check          # full local gate
 - Branding: edit `assets/branding/svg/` only (Phosphor `PiStack` glyph), then
   `svg-to-png.sh` + `sync-assets.sh`.
 - Docs: keep `docs/` and per-crate `AGENTS.md` in sync with behavior changes.
+  In particular document destructive commands (`prune --yes`), provenance
+  limitations, mirror/offline behavior and Windows caveats accurately.
 
 ## Validation
 

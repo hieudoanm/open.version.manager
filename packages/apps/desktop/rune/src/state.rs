@@ -16,6 +16,8 @@ pub struct State {
     pub remote_for: Option<String>,
     /// Label of the in-flight background action, if any.
     pub busy: Option<String>,
+    /// Whether the detail pane shows filesystem/PATH diagnostics.
+    pub show_doctor: bool,
     pub status: String,
     /// Light/dark override; `System` follows the OS appearance.
     pub theme: ThemeMode,
@@ -80,6 +82,7 @@ impl State {
             remote: Vec::new(),
             remote_for: None,
             busy: None,
+            show_doctor: false,
             status: String::new(),
             theme: ThemeMode::from_env(),
             handle,

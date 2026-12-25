@@ -10,9 +10,11 @@
   hermetic via explicit paths, no `OVM_HOME` mutation.
 - **Resolution tests** (`resolve.rs`) cover precedence: project pin beats user
   default; highest satisfying installed version; unpinned error.
-- `main.rs` shim dispatch is verified by smoke
-  (`OVM_HOME=/tmp/ovm cargo run -p ovm-cli -- doctor`) — argv rewriting is thin
-  enough to leave untested.
+- CLI parsing tests cover shim argv rewriting, mixed install specs and
+  `upgrade tool requirement` parsing. Report tests cover highest-version
+  selection and numeric ordering. MCP tests cover `Content-Length` framing.
+  TUI tests use ratatui `TestBackend` plus temp `OVM_HOME` fixtures for search,
+  remote filtering, marking/bulk uninstall confirmation and rendering.
 
 ## Gates
 
@@ -36,4 +38,6 @@ cargo test --workspace
   platform-independent at this stage).
 - `ci-landing.yaml`: typecheck/lint/test:coverage/build + Pages deploy on
   `master`.
-- `ci-release.yaml`: builds `ovm` binaries per target on dispatch.
+- `ci-release.yaml`: builds `ovm` binaries per target on dispatch. Windows
+  runtime behavior still requires real-host validation even though the CLI
+  type-checks for `x86_64-pc-windows-msvc`.

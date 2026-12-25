@@ -7,7 +7,7 @@ open.version.manager/
 ├── Cargo.toml              # workspace: members crates/*, pinned deps
 ├── crates/
 │   ├── ovm-core/           # library — all domain logic
-│   └── ovm/                # CLI package: lib (commands) + bin (shim dispatch)
+│   └── ovm-cli/            # CLI package: lib (commands/fetch/MCP/TUI) + bin (shim dispatch)
 ├── packages/landing/       # Next.js static-export marketing site
 ├── assets/                 # branding sources → packages/landing/public
 └── docs/                   # this spec series
@@ -16,11 +16,13 @@ open.version.manager/
 ## Dependency direction
 
 ```text
-ovm (bin+lib) ──▶ ovm-core ──▶ std only + serde/toml/thiserror/dirs
+ovm-cli (bin+lib) ──▶ ovm-core ──▶ std only + serde/toml/thiserror/dirs
+ovm-desktop ─────▶ ovm-cli fetch/report + ovm-core
 ```
 
-`ovm-core` never depends on clap or process spawning; `ovm` is the only crate
-that reads argv/env and spawns processes.
+`ovm-core` never depends on clap or process spawning; `ovm-cli` owns network,
+archive extraction, shim execution, JSON reports and MCP stdio framing. The
+desktop orchestrates those library operations rather than reimplementing them.
 
 ## Data flow
 
@@ -39,7 +41,8 @@ shell ──▶ shim (~/.ovm/shims/node) or argv[0] dispatch
 ```text
 .ovm/
 ├── config.toml        # user defaults ([tools] table)
-├── installs/<tool>/<version>/bin/…   # content-addressed installs
+├── installs/<tool>/<version>/bin/…   # versioned installs
+│   └── .ovm-provenance.toml          # source/checksum/installer metadata
 ├── shims/<tool>       # PATH shims
 ├── plugins/*.toml     # custom plugin definitions
 ├── cache/             # downloaded archives
@@ -56,5 +59,8 @@ shell ──▶ shim (~/.ovm/shims/node) or argv[0] dispatch
 - **Shim via argv[0]**: the `ovm` binary doubles as every tool's shim —
   hardlink/copy/symlink into `~/.ovm/shims/` and dispatch on the file stem. No
   per-tool shim code.
-- **Lockfile in TOML**: same parser as config; checksums optional until fetchers
-  land.
+- **Lockfile in TOML**: same parser as config; exact versions plus optional
+  checksum/source provenance are consumed by `ovm sync`.
+- **Shared reports**: CLI JSON, TUI diagnostics, desktop doctor and MCP use the
+  same inventory/doctor/outdated report layer instead of divergent formatting
+  logic.

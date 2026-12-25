@@ -13,15 +13,31 @@
 - FR-7 Plugin registry: builtin plugins + `~/.ovm/plugins/*.toml` custom plugins
   (download / source / system kinds)
 - FR-8 State root override: `$OVM_HOME` for tests and portable setups
+- FR-9 Lifecycle management: `ovm outdated`, `ovm upgrade` and safe-by-default
+  `ovm prune`
+- FR-10 Locked sync: `ovm sync` installs exact `ovm.lock` versions and fails on
+  locked checksum/source provenance mismatch
+- FR-11 Machine-readable `--json` output for inventory, remote versions,
+  resolution, diagnostics, outdated state, plugins and benchmarks
+- FR-12 Interactive TUI with installed/remote browsing, search/filtering,
+  confirmed bulk uninstalls, operation progress/cancellation and doctor state
+- FR-13 Rust component management (`rustfmt`, `clippy`, `rust-src`,
+  `rust-analyzer`) through the OVM-local rustup installation
+- FR-14 Mirror/offline operation for direct archive downloads, explicit
+  checksum-verified self-update, shim benchmark and stdio MCP integration
 
 ## Non-functional
 
-- NFR-1 Single static binary; no runtime dependencies
+- NFR-1 Single CLI binary for resolution/dispatch; installers may use platform
+  `curl`/`tar` and runtime-specific bootstrappers such as rustup/ruby-build
 - NFR-2 Resolution must be fast (<10ms cached) and deterministic
 - NFR-3 No network access during resolution or shim dispatch
-- NFR-4 No writes outside `$OVM_HOME`/`~/.ovm` and the project config file
-- NFR-5 Cross-platform: macOS, Linux, Windows (shim = small launcher binary or
-  argv[0] dispatch)
+- NFR-4 Runtime state stays inside `$OVM_HOME`/`~/.ovm`; project commands may
+  write `.ovm.toml`/`ovm.lock`, and explicit `self-update` replaces the CLI
+  binary after verification
+- NFR-5 Cross-platform CLI: macOS and Linux fully supported; Windows uses
+  copied `.exe` shims and initial runtime/archive support with documented
+  validation gaps
 - NFR-6 MIT licensed, Conventional Commits, CI green on master
 
 ## Constraints

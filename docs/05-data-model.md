@@ -60,11 +60,29 @@ version = 1
 
 [tools.node]
 version = "22.14.0"
-checksum = "sha256:…"        # optional until fetchers land
+checksum = "abcdef…"            # optional artifact sha256
 url = "https://nodejs.org/dist/v22.14.0/…"
 ```
 
 `Lockfile { version: u32, tools: BTreeMap<String, LockedTool> }`.
+
+## `<install>/.ovm-provenance.toml` — install provenance
+
+```toml
+tool = "node"
+version = "22.14.0"
+installer = "ovm-cli 0.0.1"
+installed_at_unix = 1770000000
+
+[[artifacts]]
+file = "node-v22.14.0-darwin-arm64.tar.gz"
+url = "https://nodejs.org/dist/v22.14.0/node-v22.14.0-darwin-arm64.tar.gz"
+checksum = "abcdef…"
+```
+
+Written after successful installs when the fetcher knows artifact metadata.
+`ovm lock` copies the first artifact checksum/URL into `ovm.lock`; `ovm sync`
+fails closed when locked metadata disagrees with installed provenance.
 
 ## Requirement grammar (`Version::satisfies`)
 

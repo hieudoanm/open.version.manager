@@ -14,14 +14,30 @@ from a single fast CLI.
   registered but delegates to swiftly); Node installs include Corepack-backed
   `pnpm` and `yarn` shims
 - `ovm use node@22` / `ovm use --path node@22` — set global defaults or pin
-  per-project in `.ovm.toml` (or `.tool-versions`)
+  per-project in `.ovm.toml`; `.tool-versions` and runtime version files are
+  also read
 - Shims on PATH dispatch every tool invocation to the resolved version — project
   pin beats user default, no shell rc edits
-- `ovm lock` writes `ovm.lock` for reproducible installs
-- `ovm tui` opens a ratatui terminal UI for browsing, installing, pinning and
-  removing tool versions
-- Single static CLI binary for macOS, Linux and Windows; OVM Desktop is
-  packaged as a macOS `.app` distributed in per-architecture DMGs
+- `ovm outdated`, `ovm upgrade` and `ovm prune` manage version lifecycles;
+  installs and upgrades can run independent jobs in parallel
+- `ovm lock` records versions plus checksum/source provenance when available;
+  `ovm sync` installs exact locked versions and fails on provenance mismatch
+- `ovm list --json`, `ovm doctor --json` and related commands provide
+  machine-readable output for scripts and editors
+- `ovm tui` opens a ratatui terminal UI with remote-version browsing, filtering,
+  marked bulk uninstalls, operation progress, cooperative cancellation and a
+  doctor view
+- `ovm component add rustfmt clippy` manages Rust toolchain components through
+  the OVM-local rustup installation
+- `ovm mcp` exposes inventory, resolution, install, sync, outdated and doctor
+  operations to Model Context Protocol clients
+- `OVM_MIRROR` and `OVM_OFFLINE=1` support mirrored and cache-only direct-archive operation after metadata and artifacts are warmed;
+  `ovm self-update` installs checksum-verified release binaries and retains the
+  previous binary for rollback
+- `ovm bench` measures shim resolution latency against the sub-10ms target
+- Single static CLI binary for macOS, Linux and Windows. Windows runtime
+  installation support is initial/experimental; OVM Desktop is packaged as a
+  macOS `.app` distributed in per-architecture DMGs
 
 ## Repository layout
 
@@ -53,7 +69,26 @@ ovm alias node default 22                   # optional nvm-style default
 node --version                              # via shim
 
 ovm install go 1.23 python 3.12 rust stable
+ovm outdated
+ovm upgrade node 22 --dry-run
+ovm lock && ovm sync --dry-run
+ovm bench node
 ```
+
+Useful operational commands:
+
+```sh
+ovm list --json
+ovm doctor --json
+ovm component add rustfmt clippy --toolchain stable
+ovm uninstall node@20.18.1 python@3.11.9   # bulk removal
+ovm prune --dry-run                        # review before `--yes`
+ovm mcp                                    # stdio MCP server for agents/IDEs
+OVM_OFFLINE=1 ovm sync                     # cache-only direct-archive installs
+OVM_MIRROR=https://mirror.example ovm install node 22
+ovm self-update                            # explicit, checksum-verified update
+```
+
 
 ## Commands
 

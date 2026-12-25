@@ -198,7 +198,79 @@ fn version_row(tool: String, version: String, busy: bool, k: &Kit) -> El {
         )
 }
 
+fn doctor_card(state: &State, k: &Kit) -> El {
+    let doctor = &state.snapshot.doctor;
+    let broken = if doctor.broken_shims.is_empty() {
+        "none".to_string()
+    } else {
+        doctor.broken_shims.join(", ")
+    };
+    card(
+        vec![
+            row()
+                .w_full()
+                .items_center()
+                .child(
+                    text("Doctor")
+                        .font(heading(22.0, 600.0))
+                        .color(k.c.text_base),
+                )
+                .child(el().grow(1.0))
+                .child(badge(
+                    if doctor.shims_on_path {
+                        "PATH ok"
+                    } else {
+                        "PATH missing"
+                    },
+                    if doctor.shims_on_path {
+                        theme::success()
+                    } else {
+                        theme::warning()
+                    },
+                    k,
+                )),
+            text(format!("root: {}", doctor.root.display()))
+                .font(k.ty.mono)
+                .color(k.c.text_muted),
+            text(format!("config: {}", doctor.config.display()))
+                .font(k.ty.mono)
+                .color(k.c.text_muted),
+            text(format!("shims: {}", doctor.shims.display()))
+                .font(k.ty.mono)
+                .color(k.c.text_muted),
+            text(format!("installs: {}", doctor.installs.display()))
+                .font(k.ty.mono)
+                .color(k.c.text_muted),
+            text(format!("cache: {}", doctor.cache.display()))
+                .font(k.ty.mono)
+                .color(k.c.text_muted),
+            text(format!(
+                "plugins loaded: {} · shim count: {} · broken shims: {}",
+                doctor.plugins_loaded, doctor.shim_count, broken
+            ))
+            .font(k.ty.small)
+            .color(if doctor.broken_shims.is_empty() {
+                k.c.text_muted
+            } else {
+                theme::danger()
+            }),
+            small_button(
+                "Back to tools",
+                ButtonVariant::Outline,
+                false,
+                |s: &mut State| s.show_doctor = false,
+                k,
+            ),
+        ],
+        k,
+    )
+    .key("tool-detail-card")
+}
+
 fn detail(state: &State, k: &Kit) -> El {
+    if state.show_doctor {
+        return doctor_card(state, k);
+    }
     let Some(entry) = state.selected_row() else {
         return card(
             vec![text("Select a tool on the left.").color(k.c.text_muted)],
@@ -462,6 +534,13 @@ fn header(state: &State, k: &Kit) -> El {
             ButtonVariant::Outline,
             state.busy.is_some(),
             |s: &mut State| actions::refresh(s),
+            k,
+        ))
+        .child(small_button(
+            "Doctor",
+            ButtonVariant::Outline,
+            state.busy.is_some(),
+            |s: &mut State| s.show_doctor = !s.show_doctor,
             k,
         ))
         .child(

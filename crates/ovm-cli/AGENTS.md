@@ -7,8 +7,9 @@
 
 - `src/lib.rs` — `ovm_cli` library: `Cli`/`Commands` clap definitions and all
   command implementations (`setup`, `install`, `use`, `uninstall`, `alias`, `unalias`,
-  `list`, `ls-remote`, `current`, `lock`, `which`, `plugins`, `doctor`, `tui`,
-  plus hidden `shim` plumbing). `parse_spec()` splits `tool@version`; alternating
+  `list`, `ls-remote`, `outdated`, `upgrade`, `prune`, `sync`, `component`,
+  `bench`, `mcp`, `self-update`, `current`, `lock`, `which`, `plugins`,
+  `doctor`, `tui`, plus hidden `shim` plumbing). `parse_spec()` splits `tool@version`; alternating
   `tool version` pairs are accepted for nvm-compatible invocations.
 - `src/fetch.rs` — runtime installers and network/archive behavior. Builtins:
   Node.js (`nodejs.org`), Go (`go.dev`/`dl.google.com`), Python 3
@@ -18,13 +19,21 @@
   `RUBY_BUILD_DEFINITIONS`). Swift is registered but refuses install — toolchains
   belong to swiftly. Archives
   are extracted into `installs/<tool>/<version>` and SHA-256-verified where the
-  upstream publishes a digest. This module also owns shim creation and process
-  execution, including rustup dispatch, Python `python`/`pip` fallbacks and
-  Corepack-backed Node `pnpm`/`yarn` execution.
+  upstream publishes a digest. Successful installs write
+  `.ovm-provenance.toml`; `OVM_MIRROR` rewrites download origins and
+  `OVM_OFFLINE=1` reuses warmed metadata/artifact caches for direct archive
+  runtimes while failing closed otherwise. This module also owns shim creation
+  and process execution, including rustup dispatch, Python `python`/`pip`
+  fallbacks and Corepack-backed Node `pnpm`/`yarn` execution.
+- `src/report.rs` — shared inventory, doctor and outdated data structures used
+  by human output, `--json`, the TUI, desktop and MCP.
+- `src/mcp.rs` — stdio MCP server with `Content-Length` framing and
+  inventory/current/install/sync/outdated/doctor tools.
 - `src/tui/` — ratatui terminal UI behind the default `tui` feature: pure
   snapshot/state in `model.rs`, key handling in `input.rs`, rendering in
-  `render.rs`, terminal lifecycle and background install/uninstall jobs in
-  `mod.rs`. Embedders such as the desktop app use `default-features = false`.
+  `render.rs`, terminal lifecycle, remote browsing/filtering, marked bulk
+  uninstalls, operation progress/cancellation and doctor display in `mod.rs`.
+  Embedders such as the desktop app use `default-features = false`.
 - `src/main.rs` — thin `ovm` binary: argv[0] stem matching a plugin executable
   re-dispatches to `ovm shim <tool>` before clap parsing.
 
@@ -46,7 +55,11 @@ cargo clippy -p ovm-cli --all-targets -- -D warnings
 - User-facing strings use `ovm` (binary) / `OpenVM` (product); paths use
   `$OVM_HOME`/`~/.ovm`, config `.ovm.toml`, lock `ovm.lock`.
 - Network I/O belongs in `src/fetch.rs` (the CLI crate), never in `ovm-core`.
-  Prefer upstream checksums/signatures and fail closed on checksum mismatch.
+  Prefer upstream checksums/signatures and fail closed on checksum or locked
+  provenance mismatch.
+- Windows support is initial/experimental: keep target/archive/shim behavior
+  compiling for `x86_64-pc-windows-msvc`, but document runtime-layout
+  limitations rather than claiming full parity.
 - Keep both spec forms working: `ovm install node@22` and `ovm install node 22`.
 
 ## Validation

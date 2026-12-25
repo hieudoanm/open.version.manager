@@ -2,6 +2,8 @@
 //! `main.rs` is a thin clap wrapper over [`run`].
 
 pub mod fetch;
+pub mod mcp;
+pub mod report;
 #[cfg(feature = "tui")]
 mod tui;
 
@@ -24,6 +26,9 @@ use ovm_core::{
                   in .ovm.toml or .tool-versions and dispatched through shims on PATH."
 )]
 pub struct Cli {
+    /// Emit machine-readable JSON where supported
+    #[arg(long, global = true)]
+    pub json: bool,
     #[command(subcommand)]
     pub command: Commands,
 }
@@ -41,6 +46,33 @@ pub fn shim_invocation(args: &[OsString]) -> Option<Vec<OsString>> {
     ];
     shim_args.extend(args.iter().skip(1).cloned());
     Some(shim_args)
+}
+
+#[derive(Subcommand)]
+pub enum ComponentCommands {
+    /// List components available to a Rust toolchain
+    List {
+        /// Rust toolchain; omit to use the resolved toolchain
+        toolchain: Option<String>,
+    },
+    /// Add components to a Rust toolchain
+    Add {
+        /// Components such as rustfmt, clippy, rust-src or rust-analyzer
+        #[arg(required = true)]
+        components: Vec<String>,
+        /// Rust toolchain; omit to use the resolved toolchain
+        #[arg(long)]
+        toolchain: Option<String>,
+    },
+    /// Remove components from a Rust toolchain
+    Remove {
+        /// Components to remove
+        #[arg(required = true)]
+        components: Vec<String>,
+        /// Rust toolchain; omit to use the resolved toolchain
+        #[arg(long)]
+        toolchain: Option<String>,
+    },
 }
 
 pub fn run_from_args(args: Vec<OsString>) -> ExitCode {
@@ -73,13 +105,12 @@ pub enum Commands {
         #[arg(long)]
         path: bool,
     },
-    /// Remove an installed version: `ovm uninstall node 22`
+    /// Remove installed versions: `ovm uninstall node 22` or several specs at once
     #[command(alias = "remove")]
     Uninstall {
-        /// Tool name or `tool@version`
-        tool: String,
-        /// Version when the tool and version are separate arguments
-        version: Option<String>,
+        /// `tool@version` specs or alternating `tool version` pairs
+        #[arg(required = true)]
+        specs: Vec<String>,
     },
     /// Manage version aliases: `ovm alias node default 22`
     Alias {
@@ -106,6 +137,42 @@ pub enum Commands {
         /// Tool name; omit to list all supported runtimes
         tool: Option<String>,
     },
+    /// Compare installed versions with the latest compatible remote versions
+    Outdated {
+        /// Tools to check; omit to check pinned and installed tools
+        tools: Vec<String>,
+    },
+    /// Install the newest version compatible with each tool's requirement
+    Upgrade {
+        /// Tools to upgrade (`node`, `node@22` or `node 22`); omit with --all for all pinned/installed tools
+        tools: Vec<String>,
+        /// Upgrade every pinned or installed tool
+        #[arg(long)]
+        all: bool,
+        /// Resolve and print the upgrade plan without downloading
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Remove installed versions not referenced by the current project or user config
+    Prune {
+        /// Actually delete the unreferenced versions (otherwise only print the plan)
+        #[arg(long)]
+        yes: bool,
+        /// Print the plan without deleting anything
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Install exact versions recorded in ovm.lock
+    Sync {
+        /// Print the lockfile installation plan without downloading
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Manage Rust toolchain components such as rustfmt and clippy
+    Component {
+        #[command(subcommand)]
+        action: ComponentCommands,
+    },
     /// Show the resolved version for a tool
     Current { tool: String },
     /// Record resolved versions into ovm.lock
@@ -119,6 +186,23 @@ pub enum Commands {
     Plugins,
     /// Diagnose OpenVM paths and shim PATH setup
     Doctor,
+    /// Benchmark shim resolution latency
+    Bench {
+        /// Executable or tool to resolve
+        #[arg(default_value = "node")]
+        tool: String,
+        /// Number of resolution iterations
+        #[arg(long, default_value_t = 200)]
+        iterations: usize,
+    },
+    /// Start a minimal Model Context Protocol server on stdio
+    Mcp,
+    /// Download and install the newest verified ovm release binary
+    SelfUpdate {
+        /// Install a specific release tag instead of the latest release
+        #[arg(long)]
+        tag: Option<String>,
+    },
     /// Open the interactive terminal UI
     #[cfg(feature = "tui")]
     #[command(alias = "ui")]
@@ -238,10 +322,7 @@ fn expand_user_alias(paths: &OpenVmPaths, tool: &str, req: &str) -> String {
 }
 
 fn canonical_tool(registry: &Registry, tool: &str) -> String {
-    registry
-        .find(tool)
-        .map(|plugin| plugin.name.clone())
-        .unwrap_or_else(|| tool.to_string())
+    report::canonical_tool(registry, tool)
 }
 
 fn all_shim_executables(registry: &Registry) -> Vec<String> {
@@ -265,6 +346,7 @@ fn all_shim_executables(registry: &Registry) -> Vec<String> {
 pub fn run(cli: Cli) -> ExitCode {
     let paths = OpenVmPaths::discover();
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let json = cli.json;
     match cli.command {
         Commands::Setup => cmd_setup(&paths),
         Commands::Install { specs, dry_run } => cmd_install(&paths, &cwd, &specs, dry_run),
@@ -273,26 +355,45 @@ pub fn run(cli: Cli) -> ExitCode {
             version,
             path,
         } => cmd_use(&paths, &cwd, &tool, version.as_deref(), path),
-        Commands::Uninstall { tool, version } => {
-            cmd_uninstall(&paths, &cwd, &tool, version.as_deref())
-        }
+        Commands::Uninstall { specs } => cmd_uninstall(&paths, &cwd, &specs),
         Commands::Alias {
             tool,
             name,
             version,
         } => cmd_alias(&paths, tool.as_deref(), name.as_deref(), version.as_deref()),
         Commands::Unalias { tool, name } => cmd_unalias(&paths, &tool, &name),
-        Commands::List => cmd_list(&paths, &cwd),
-        Commands::LsRemote { tool } => cmd_ls_remote(tool.as_deref()),
-        Commands::Current { tool } => cmd_current(&paths, &cwd, &tool),
+        Commands::List => cmd_list(&paths, &cwd, json),
+        Commands::LsRemote { tool } => cmd_ls_remote(tool.as_deref(), json),
+        Commands::Outdated { tools } => cmd_outdated(&paths, &cwd, &tools, json),
+        Commands::Upgrade {
+            tools,
+            all,
+            dry_run,
+        } => cmd_upgrade(&paths, &cwd, &tools, all, dry_run),
+        Commands::Prune { yes, dry_run } => cmd_prune(&paths, &cwd, yes, dry_run),
+        Commands::Sync { dry_run } => cmd_sync(&paths, &cwd, dry_run),
+        Commands::Component { action } => cmd_component(&paths, &cwd, action),
+        Commands::Current { tool } => cmd_current(&paths, &cwd, &tool, json),
         Commands::Lock { tools } => cmd_lock(&paths, &cwd, &tools),
-        Commands::Which { tool } => cmd_which(&paths, &cwd, &tool),
-        Commands::Plugins => cmd_plugins(&paths),
-        Commands::Doctor => cmd_doctor(&paths),
+        Commands::Which { tool } => cmd_which(&paths, &cwd, &tool, json),
+        Commands::Plugins => cmd_plugins(&paths, json),
+        Commands::Doctor => cmd_doctor(&paths, json),
+        Commands::Bench { tool, iterations } => cmd_bench(&paths, &cwd, &tool, iterations, json),
+        Commands::Mcp => cmd_mcp(&paths, &cwd),
+        Commands::SelfUpdate { tag } => cmd_self_update(tag.as_deref()),
         #[cfg(feature = "tui")]
         Commands::Tui => cmd_tui(&paths, &cwd),
         Commands::Shim { tool, args } => cmd_shim(&paths, &cwd, &tool, &args),
         Commands::Exec { args } => cmd_exec(&paths, &args),
+    }
+}
+
+fn path_setup_line(shims: &Path) -> String {
+    let path = shims.display().to_string();
+    if cfg!(windows) {
+        format!("$env:Path = '{};' + $env:Path", path.replace('\'', "''"))
+    } else {
+        format!("export PATH='{}':$PATH", path.replace('\'', "'\\''"))
     }
 }
 
@@ -307,8 +408,15 @@ fn cmd_setup(paths: &OpenVmPaths) -> ExitCode {
     match fetch::ensure_shims(paths, &all_shim_executables(&registry)) {
         Ok(()) => {
             println!("created shims in {}", paths.shims_dir().display());
-            println!("add this to your shell profile:");
-            println!("  export PATH=\"{}:$PATH\"", paths.shims_dir().display());
+            if cfg!(windows) {
+                println!(
+                    "add {} to your user PATH; for the current PowerShell session:",
+                    paths.shims_dir().display()
+                );
+            } else {
+                println!("add this to your shell profile:");
+            }
+            println!("  {}", path_setup_line(&paths.shims_dir()));
             ExitCode::SUCCESS
         }
         Err(error) => {
@@ -316,6 +424,45 @@ fn cmd_setup(paths: &OpenVmPaths) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn install_parallel(
+    paths: &OpenVmPaths,
+    jobs: &[(String, String)],
+) -> Vec<(String, String, Result<PathBuf, String>)> {
+    if jobs.len() == 1 {
+        let (tool, version) = &jobs[0];
+        return vec![(
+            tool.clone(),
+            version.clone(),
+            fetch::install(paths, tool, version).map_err(|error| error.to_string()),
+        )];
+    }
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = jobs
+            .iter()
+            .enumerate()
+            .map(|(index, (tool, version))| {
+                scope.spawn(move || {
+                    (
+                        index,
+                        tool.clone(),
+                        version.clone(),
+                        fetch::install(paths, tool, version).map_err(|error| error.to_string()),
+                    )
+                })
+            })
+            .collect();
+        let mut results: Vec<_> = handles
+            .into_iter()
+            .map(|handle| handle.join().expect("install worker panicked"))
+            .collect();
+        results.sort_by_key(|(index, _, _, _)| *index);
+        results
+            .into_iter()
+            .map(|(_, tool, version, result)| (tool, version, result))
+            .collect()
+    })
 }
 
 fn cmd_install(paths: &OpenVmPaths, cwd: &Path, specs: &[String], dry_run: bool) -> ExitCode {
@@ -341,31 +488,40 @@ fn cmd_install(paths: &OpenVmPaths, cwd: &Path, specs: &[String], dry_run: bool)
         }
     };
     let mut failed = false;
+    let mut jobs = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
     for (requested_tool, req) in specs {
         let tool = canonical_tool(&registry, &requested_tool);
         let normalized =
             fetch::Runtime::from_tool(&tool).map_or(req.clone(), |runtime| runtime.normalize(&req));
         let normalized = expand_user_alias(paths, &tool, &normalized);
-        let resolved = match fetch::resolve_remote(&tool, &normalized) {
-            Ok(version) => version,
+        match fetch::resolve_remote(&tool, &normalized) {
+            Ok(resolved) => {
+                if dry_run {
+                    println!("{tool}@{req} → {resolved}");
+                } else if seen.insert((tool.clone(), resolved.clone())) {
+                    jobs.push((tool, resolved));
+                }
+            }
             Err(error) => {
                 eprintln!("ovm: could not resolve {tool}@{req}: {error}");
                 failed = true;
-                continue;
             }
-        };
-        if dry_run {
-            println!("{tool}@{req} → {resolved}");
-            continue;
         }
-        match fetch::install(paths, &tool, &resolved) {
-            Ok(dir) => {
-                println!("installed {tool}@{resolved} → {}", dir.display());
+    }
+    if !dry_run {
+        let results = install_parallel(paths, &jobs);
+        for (tool, resolved, result) in results {
+            match result {
+                Ok(dir) => println!("installed {tool}@{resolved} → {}", dir.display()),
+                Err(error) => {
+                    eprintln!("ovm: failed to install {tool}@{resolved}: {error}");
+                    failed = true;
+                }
             }
-            Err(error) => {
-                eprintln!("ovm: failed to install {tool}@{resolved}: {error}");
-                failed = true;
-            }
+        }
+        if jobs.len() > 1 {
+            println!("completed {} parallel install jobs", jobs.len());
         }
     }
     if !dry_run && let Err(error) = fetch::ensure_shims(paths, &all_shim_executables(&registry)) {
@@ -453,12 +609,24 @@ fn cmd_use(
     }
 }
 
-fn cmd_uninstall(
+fn resolve_uninstall_target(
     paths: &OpenVmPaths,
+    registry: &Registry,
     cwd: &Path,
-    tool_arg: &str,
-    version_arg: Option<&str>,
-) -> ExitCode {
+    tool: &str,
+    req: &str,
+) -> String {
+    let available = installed_versions(paths, tool);
+    if available.iter().any(|version| version == req) {
+        return req.to_string();
+    }
+    match resolve(paths, registry, tool, cwd, &available) {
+        Ok(resolution) if resolution.req == req || req.is_empty() => resolution.version,
+        _ => report::select_installed(req, &available),
+    }
+}
+
+fn cmd_uninstall(paths: &OpenVmPaths, cwd: &Path, spec_args: &[String]) -> ExitCode {
     let registry = match registry(paths) {
         Ok(registry) => registry,
         Err(error) => {
@@ -466,47 +634,41 @@ fn cmd_uninstall(
             return ExitCode::FAILURE;
         }
     };
-    let (tool, req) = match parse_tool_version(tool_arg, version_arg) {
-        Ok((tool, req)) => (canonical_tool(&registry, &tool), req),
+    let specs = match parse_install_specs(spec_args) {
+        Ok(specs) => specs,
         Err(error) => {
             eprintln!("ovm: {error}");
             return ExitCode::FAILURE;
         }
     };
-    let available = installed_versions(paths, &tool);
-    let resolved = if available.iter().any(|version| version == &req) {
-        req.clone()
-    } else {
-        match resolve(paths, &registry, &tool, cwd, &available) {
-            Ok(resolution) if resolution.req == req || req.is_empty() => resolution.version,
-            _ => available
-                .iter()
-                .filter(|version| {
-                    ovm_core::Version::parse(version).is_ok_and(|version| version.satisfies(&req))
-                })
-                .max_by(
-                    |a, b| match (ovm_core::Version::parse(a), ovm_core::Version::parse(b)) {
-                        (Ok(a), Ok(b)) => a.cmp(&b),
-                        _ => a.cmp(b),
-                    },
-                )
-                .cloned()
-                .unwrap_or_else(|| req.clone()),
+    let mut failed = false;
+    let mut removed = 0;
+    for (requested_tool, req) in specs {
+        let tool = canonical_tool(&registry, &requested_tool);
+        let resolved = resolve_uninstall_target(paths, &registry, cwd, &tool, &req);
+        if !paths.install_dir(&tool, &resolved).is_dir() {
+            eprintln!("ovm: {tool}@{resolved} is not installed");
+            failed = true;
+            continue;
         }
-    };
-    if !paths.install_dir(&tool, &resolved).is_dir() {
-        eprintln!("ovm: {tool}@{resolved} is not installed");
-        return ExitCode::FAILURE;
+        match fetch::uninstall(paths, &tool, &resolved) {
+            Ok(()) => {
+                removed += 1;
+                println!("uninstalled {tool}@{resolved}");
+            }
+            Err(error) => {
+                eprintln!("ovm: failed to uninstall {tool}@{resolved}: {error}");
+                failed = true;
+            }
+        }
     }
-    match fetch::uninstall(paths, &tool, &resolved) {
-        Ok(()) => {
-            println!("uninstalled {tool}@{resolved}");
-            ExitCode::SUCCESS
-        }
-        Err(error) => {
-            eprintln!("ovm: failed to uninstall {tool}@{resolved}: {error}");
-            ExitCode::FAILURE
-        }
+    if removed > 1 {
+        println!("uninstalled {removed} versions");
+    }
+    if failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
     }
 }
 
@@ -575,53 +737,39 @@ fn cmd_unalias(paths: &OpenVmPaths, tool: &str, name: &str) -> ExitCode {
     }
 }
 
-fn cmd_list(paths: &OpenVmPaths, cwd: &Path) -> ExitCode {
+fn cmd_list(paths: &OpenVmPaths, cwd: &Path, json: bool) -> ExitCode {
     let registry = registry(paths).unwrap_or_default();
-    let project = ProjectConfig::discover(cwd).unwrap_or_default();
-    let user = UserConfig::load(&paths.config_file()).unwrap_or_default();
+    let report = report::inventory(paths, cwd, &registry);
+    if json {
+        return match report::print_json(&report) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("ovm: failed to encode JSON: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     println!(
         "{:<10} {:<14} {:<24} source",
         "tool", "resolved", "installed"
     );
-    let mut tools: Vec<String> = registry.names().map(str::to_string).collect();
-    for pin in &project.pins {
-        if !tools.contains(&pin.tool) {
-            tools.push(pin.tool.clone());
-        }
-    }
-    for tool in user.tools.keys() {
-        if !tools.contains(tool) {
-            tools.push(tool.clone());
-        }
-    }
-    tools.sort();
-    tools.dedup();
-    for tool in tools {
-        let available = installed_versions(paths, &tool);
-        let resolution = resolve(paths, &registry, &tool, cwd, &available);
-        let (resolved, source) = match resolution {
-            Ok(resolution) => (
-                resolution.version,
-                source_name(&resolution.source).to_string(),
-            ),
-            Err(_) => ("—".to_string(), "unpinned".to_string()),
-        };
+    for row in report.tools {
         println!(
             "{:<10} {:<14} {:<24} {}",
-            tool,
-            resolved,
-            if available.is_empty() {
+            row.tool,
+            row.resolved.unwrap_or_else(|| "—".into()),
+            if row.installed.is_empty() {
                 "none".into()
             } else {
-                available.join(",")
+                row.installed.join(",")
             },
-            source
+            row.source
         );
     }
     ExitCode::SUCCESS
 }
 
-fn cmd_ls_remote(tool: Option<&str>) -> ExitCode {
+fn cmd_ls_remote(tool: Option<&str>, json: bool) -> ExitCode {
     let tools = tool.map_or_else(
         || {
             vec![
@@ -631,9 +779,14 @@ fn cmd_ls_remote(tool: Option<&str>) -> ExitCode {
         |tool| vec![tool],
     );
     let mut failed = false;
+    let mut output = serde_json::Map::new();
     for tool in &tools {
         match fetch::remote_versions(tool) {
             Ok(versions) => {
+                if json {
+                    output.insert((*tool).to_string(), serde_json::json!(versions));
+                    continue;
+                }
                 if tools.len() > 1 {
                     println!("{tool}:");
                 }
@@ -645,7 +798,283 @@ fn cmd_ls_remote(tool: Option<&str>) -> ExitCode {
                 }
             }
             Err(error) => {
-                eprintln!("ovm: failed to list remote {tool} versions: {error}");
+                if json {
+                    output.insert(
+                        (*tool).to_string(),
+                        serde_json::json!({"error": error.to_string()}),
+                    );
+                } else {
+                    eprintln!("ovm: failed to list remote {tool} versions: {error}");
+                }
+                failed = true;
+            }
+        }
+    }
+    if json && report::print_json(&output).is_err() {
+        eprintln!("ovm: failed to encode JSON");
+        return ExitCode::FAILURE;
+    }
+    if failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+fn cmd_outdated(paths: &OpenVmPaths, cwd: &Path, tools: &[String], json: bool) -> ExitCode {
+    let registry = match registry(paths) {
+        Ok(registry) => registry,
+        Err(error) => {
+            eprintln!("ovm: failed to load plugins: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let report = report::outdated(paths, cwd, &registry, tools);
+    if json {
+        return match report::print_json(&report) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("ovm: failed to encode JSON: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    println!(
+        "{:<10} {:<14} {:<14} {:<14} status",
+        "tool", "requirement", "installed", "latest"
+    );
+    let mut failed = false;
+    for row in &report.tools {
+        if let Some(error) = &row.error {
+            println!(
+                "{:<10} {:<14} {:<14} {:<14} error: {}",
+                row.tool,
+                row.requirement,
+                row.installed.as_deref().unwrap_or("—"),
+                "—",
+                error
+            );
+            failed = true;
+        } else {
+            println!(
+                "{:<10} {:<14} {:<14} {:<14} {}",
+                row.tool,
+                row.requirement,
+                row.installed.as_deref().unwrap_or("—"),
+                row.latest.as_deref().unwrap_or("—"),
+                if row.outdated { "outdated" } else { "current" }
+            );
+        }
+    }
+    if failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+fn parse_upgrade_specs(
+    args: &[String],
+    registry: &Registry,
+) -> Result<Vec<(String, Option<String>)>, String> {
+    let mut specs = Vec::new();
+    let mut index = 0;
+    while index < args.len() {
+        let token = &args[index];
+        if token.contains('@') {
+            let (tool, req) = parse_spec(token)?;
+            specs.push((tool, Some(req)));
+            index += 1;
+            continue;
+        }
+        let next = args.get(index + 1);
+        if next.is_some_and(|next| !next.contains('@') && registry.find(next).is_none()) {
+            specs.push((token.clone(), next.cloned()));
+            index += 2;
+        } else {
+            specs.push((token.clone(), None));
+            index += 1;
+        }
+    }
+    Ok(specs)
+}
+
+fn cmd_upgrade(
+    paths: &OpenVmPaths,
+    cwd: &Path,
+    tools: &[String],
+    all: bool,
+    dry_run: bool,
+) -> ExitCode {
+    let registry = match registry(paths) {
+        Ok(registry) => registry,
+        Err(error) => {
+            eprintln!("ovm: failed to load plugins: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if all && !tools.is_empty() {
+        eprintln!("ovm: pass either tool names or --all, not both");
+        return ExitCode::FAILURE;
+    }
+    if !all && tools.is_empty() {
+        eprintln!("ovm: pass tools to upgrade or use --all");
+        return ExitCode::FAILURE;
+    }
+    let targets: Vec<(String, Option<String>)> = if all {
+        report::inventory(paths, cwd, &registry)
+            .tools
+            .into_iter()
+            .filter(|row| row.requirement.is_some() || !row.installed.is_empty())
+            .map(|row| (row.tool, row.requirement))
+            .collect()
+    } else {
+        match parse_upgrade_specs(tools, &registry) {
+            Ok(specs) => specs
+                .into_iter()
+                .map(|(tool, req)| (canonical_tool(&registry, &tool), req))
+                .collect(),
+            Err(error) => {
+                eprintln!("ovm: {error}");
+                return ExitCode::FAILURE;
+            }
+        }
+    };
+    let mut failed = false;
+    let mut jobs = Vec::new();
+    for (tool, configured_req) in targets {
+        let req = configured_req
+            .or_else(|| report::requirement_for(paths, cwd, &registry, &tool))
+            .unwrap_or_else(|| "latest".to_string());
+        let normalized =
+            fetch::Runtime::from_tool(&tool).map_or(req.clone(), |runtime| runtime.normalize(&req));
+        let normalized = expand_user_alias(paths, &tool, &normalized);
+        let latest = match fetch::resolve_remote(&tool, &normalized) {
+            Ok(latest) => latest,
+            Err(error) => {
+                eprintln!("ovm: could not resolve {tool}@{req}: {error}");
+                failed = true;
+                continue;
+            }
+        };
+        let installed = installed_versions(paths, &tool)
+            .iter()
+            .filter(|version| {
+                ovm_core::Version::parse(version)
+                    .is_ok_and(|version| version.satisfies(&normalized))
+            })
+            .max_by(|a, b| report::compare_versions(a, b))
+            .cloned();
+        if installed
+            .as_ref()
+            .is_some_and(|installed| installed == &latest)
+        {
+            println!("{tool} is current at {latest}");
+            continue;
+        }
+        if dry_run {
+            println!(
+                "would upgrade {} {} → {} (requirement {})",
+                tool,
+                installed.as_deref().unwrap_or("none"),
+                latest,
+                req
+            );
+            continue;
+        }
+        jobs.push((tool, latest));
+    }
+    if !dry_run {
+        for (tool, latest, result) in install_parallel(paths, &jobs) {
+            match result {
+                Ok(dir) => println!("installed {tool}@{latest} → {}", dir.display()),
+                Err(error) => {
+                    eprintln!("ovm: failed to upgrade {tool} to {latest}: {error}");
+                    failed = true;
+                }
+            }
+        }
+        if jobs.len() > 1 {
+            println!("completed {} parallel upgrade jobs", jobs.len());
+        }
+    }
+    if !dry_run && let Err(error) = fetch::ensure_shims(paths, &all_shim_executables(&registry)) {
+        eprintln!("ovm: failed to refresh shims: {error}");
+        failed = true;
+    }
+    if failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+fn prune_plan(paths: &OpenVmPaths, cwd: &Path, registry: &Registry) -> Vec<(String, String)> {
+    let inventory = report::inventory(paths, cwd, registry);
+    let user = UserConfig::load(&paths.config_file()).unwrap_or_default();
+    let mut keep: std::collections::BTreeSet<(String, String)> = inventory
+        .tools
+        .iter()
+        .filter_map(|row| {
+            row.resolved
+                .clone()
+                .map(|version| (row.tool.clone(), version))
+        })
+        .collect();
+    for row in &inventory.tools {
+        let mut requirements: Vec<String> = user
+            .get(&row.tool)
+            .map(ToOwned::to_owned)
+            .into_iter()
+            .collect();
+        requirements.extend(user.aliases_for(&row.tool).map(|(_, req)| req.to_string()));
+        if let Some(req) = row.requirement.clone() {
+            requirements.push(req);
+        }
+        for req in requirements {
+            let req = report::expand_user_alias(paths, &row.tool, &req);
+            if !row.installed.is_empty() {
+                keep.insert((
+                    row.tool.clone(),
+                    report::select_installed(&req, &row.installed),
+                ));
+            }
+        }
+    }
+    let mut candidates = Vec::new();
+    for row in inventory.tools {
+        for version in row.installed {
+            if !keep.contains(&(row.tool.clone(), version.clone())) {
+                candidates.push((row.tool.clone(), version));
+            }
+        }
+    }
+    candidates
+}
+
+fn cmd_prune(paths: &OpenVmPaths, cwd: &Path, yes: bool, dry_run: bool) -> ExitCode {
+    let registry = registry(paths).unwrap_or_default();
+    let candidates = prune_plan(paths, cwd, &registry);
+    if candidates.is_empty() {
+        println!("nothing to prune");
+        return ExitCode::SUCCESS;
+    }
+    if dry_run || !yes {
+        for (tool, version) in &candidates {
+            println!("would prune {tool}@{version}");
+        }
+        println!(
+            "prune is limited to versions referenced by the current project, user defaults and aliases"
+        );
+        println!("rerun with `ovm prune --yes` to delete these versions");
+        return ExitCode::SUCCESS;
+    }
+    let mut failed = false;
+    for (tool, version) in candidates {
+        match fetch::uninstall(paths, &tool, &version) {
+            Ok(()) => println!("pruned {tool}@{version}"),
+            Err(error) => {
+                eprintln!("ovm: failed to prune {tool}@{version}: {error}");
                 failed = true;
             }
         }
@@ -657,7 +1086,120 @@ fn cmd_ls_remote(tool: Option<&str>) -> ExitCode {
     }
 }
 
-fn cmd_current(paths: &OpenVmPaths, cwd: &Path, tool: &str) -> ExitCode {
+fn cmd_sync(paths: &OpenVmPaths, cwd: &Path, dry_run: bool) -> ExitCode {
+    let lock_path = paths.lock_file(cwd);
+    let lock = match Lockfile::load(&lock_path) {
+        Ok(lock) => lock,
+        Err(error) => {
+            eprintln!("ovm: failed to read {}: {error}", lock_path.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    if lock.tools.is_empty() {
+        eprintln!("ovm: {} contains no locked tools", lock_path.display());
+        return ExitCode::FAILURE;
+    }
+    let registry = registry(paths).unwrap_or_default();
+    let mut failed = false;
+    for (tool, locked) in &lock.tools {
+        if dry_run {
+            println!("would install {}@{}", tool, locked.version);
+            continue;
+        }
+        match fetch::install(paths, tool, &locked.version) {
+            Ok(dir) => {
+                match fetch::validate_locked_provenance(
+                    &dir,
+                    tool,
+                    &locked.version,
+                    locked.checksum.as_deref(),
+                    locked.url.as_deref(),
+                ) {
+                    Ok(()) => {
+                        println!("installed {}@{} → {}", tool, locked.version, dir.display())
+                    }
+                    Err(error) => {
+                        eprintln!(
+                            "ovm: locked provenance mismatch for {}@{}: {error}; refusing to treat the install as reproducible",
+                            tool, locked.version
+                        );
+                        failed = true;
+                    }
+                }
+            }
+            Err(error) => {
+                eprintln!(
+                    "ovm: failed to install locked {}@{}: {}",
+                    tool, locked.version, error
+                );
+                failed = true;
+            }
+        }
+    }
+    if !dry_run && let Err(error) = fetch::ensure_shims(paths, &all_shim_executables(&registry)) {
+        eprintln!("ovm: failed to refresh shims: {error}");
+        failed = true;
+    }
+    if failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+fn component_toolchain(
+    paths: &OpenVmPaths,
+    cwd: &Path,
+    registry: &Registry,
+    explicit: Option<&str>,
+) -> Result<String, String> {
+    if let Some(toolchain) = explicit {
+        return Ok(toolchain.to_string());
+    }
+    let installed = installed_versions(paths, "rust");
+    resolve(paths, registry, "rust", cwd, &installed)
+        .map(|resolution| resolution.version)
+        .map_err(|error| format!("no Rust toolchain selected: {error}"))
+}
+
+fn cmd_component(paths: &OpenVmPaths, cwd: &Path, action: ComponentCommands) -> ExitCode {
+    let registry = registry(paths).unwrap_or_default();
+    let (operation, components, explicit) = match action {
+        ComponentCommands::List { toolchain } => ("list", Vec::new(), toolchain),
+        ComponentCommands::Add {
+            components,
+            toolchain,
+        } => ("add", components, toolchain),
+        ComponentCommands::Remove {
+            components,
+            toolchain,
+        } => ("remove", components, toolchain),
+    };
+    let toolchain = match component_toolchain(paths, cwd, &registry, explicit.as_deref()) {
+        Ok(toolchain) => toolchain,
+        Err(error) => {
+            eprintln!("ovm: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if !fetch::rustup_installed(paths, &toolchain) {
+        eprintln!(
+            "ovm: Rust toolchain {toolchain} is not installed; run `ovm install rust {toolchain}`"
+        );
+        return ExitCode::FAILURE;
+    }
+    let mut args = vec![operation];
+    args.extend(components.iter().map(String::as_str));
+    match fetch::rustup_component_command(paths, &toolchain, &args) {
+        Ok(status) => exit_status(status),
+        Err(error) => {
+            eprintln!("ovm: failed to manage Rust components: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn cmd_current(paths: &OpenVmPaths, cwd: &Path, tool: &str, json: bool) -> ExitCode {
     let registry = match registry(paths) {
         Ok(registry) => registry,
         Err(error) => {
@@ -669,7 +1211,20 @@ fn cmd_current(paths: &OpenVmPaths, cwd: &Path, tool: &str) -> ExitCode {
     let available = installed_versions(paths, &tool);
     match resolve(paths, &registry, &tool, cwd, &available) {
         Ok(resolution) => {
-            println!("{}", resolution.version);
+            if json {
+                let value = serde_json::json!({
+                    "tool": resolution.tool,
+                    "version": resolution.version,
+                    "requirement": resolution.req,
+                    "source": source_name(&resolution.source),
+                });
+                if report::print_json(&value).is_err() {
+                    eprintln!("ovm: failed to encode JSON");
+                    return ExitCode::FAILURE;
+                }
+            } else {
+                println!("{}", resolution.version);
+            }
             ExitCode::SUCCESS
         }
         Err(error) => {
@@ -677,6 +1232,28 @@ fn cmd_current(paths: &OpenVmPaths, cwd: &Path, tool: &str) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn lock_target_tools(
+    project: &ProjectConfig,
+    registry: &Registry,
+    tools: &[String],
+) -> Vec<String> {
+    let mut wanted: Vec<String> = if tools.is_empty() {
+        project
+            .pins
+            .iter()
+            .map(|pin| canonical_tool(registry, &pin.tool))
+            .collect()
+    } else {
+        tools
+            .iter()
+            .map(|tool| canonical_tool(registry, tool))
+            .collect()
+    };
+    wanted.sort();
+    wanted.dedup();
+    wanted
 }
 
 fn cmd_lock(paths: &OpenVmPaths, cwd: &Path, tools: &[String]) -> ExitCode {
@@ -688,21 +1265,25 @@ fn cmd_lock(paths: &OpenVmPaths, cwd: &Path, tools: &[String]) -> ExitCode {
         }
     };
     let project = ProjectConfig::discover(cwd).unwrap_or_default();
-    let wanted: Vec<String> = if tools.is_empty() {
-        project.pins.iter().map(|pin| pin.tool.clone()).collect()
-    } else {
-        tools
-            .iter()
-            .map(|tool| canonical_tool(&registry, tool))
-            .collect()
-    };
+    let wanted = lock_target_tools(&project, &registry, tools);
     let lock_path = paths.lock_file(cwd);
     let mut lock = Lockfile::load(&lock_path).unwrap_or_default();
     for tool in &wanted {
         let available = installed_versions(paths, tool);
         match resolve(paths, &registry, tool, cwd, &available) {
             Ok(resolution) => {
-                lock.lock(&resolution.tool, &resolution.version, None);
+                let provenance =
+                    fetch::provenance(&paths.install_dir(&resolution.tool, &resolution.version));
+                let artifact =
+                    provenance.and_then(|provenance| provenance.artifacts.into_iter().next());
+                lock.lock_with_source(
+                    &resolution.tool,
+                    &resolution.version,
+                    artifact
+                        .as_ref()
+                        .and_then(|artifact| artifact.checksum.clone()),
+                    artifact.as_ref().map(|artifact| artifact.url.clone()),
+                );
                 println!("locked {} = {}", resolution.tool, resolution.version);
             }
             Err(error) => {
@@ -723,10 +1304,23 @@ fn cmd_lock(paths: &OpenVmPaths, cwd: &Path, tools: &[String]) -> ExitCode {
     }
 }
 
-fn cmd_which(paths: &OpenVmPaths, cwd: &Path, executable: &str) -> ExitCode {
+fn cmd_which(paths: &OpenVmPaths, cwd: &Path, executable: &str, json: bool) -> ExitCode {
     match resolve_executable(paths, cwd, executable) {
-        Ok((_, _, path)) => {
-            println!("{}", path.display());
+        Ok((tool, version, path)) => {
+            if json {
+                let value = serde_json::json!({
+                    "executable": executable,
+                    "tool": tool,
+                    "version": version,
+                    "path": path,
+                });
+                if report::print_json(&value).is_err() {
+                    eprintln!("ovm: failed to encode JSON");
+                    return ExitCode::FAILURE;
+                }
+            } else {
+                println!("{}", path.display());
+            }
             ExitCode::SUCCESS
         }
         Err(error) => {
@@ -753,7 +1347,7 @@ fn cmd_tui(paths: &OpenVmPaths, cwd: &Path) -> ExitCode {
     }
 }
 
-fn cmd_plugins(paths: &OpenVmPaths) -> ExitCode {
+fn cmd_plugins(paths: &OpenVmPaths, json: bool) -> ExitCode {
     let registry = match registry(paths) {
         Ok(registry) => registry,
         Err(error) => {
@@ -761,34 +1355,146 @@ fn cmd_plugins(paths: &OpenVmPaths) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    for name in registry.names() {
-        let plugin = registry.get(name).expect("name from registry");
-        println!("{:<10} {:<40}", plugin.name, plugin.executables.join(", "));
+    let rows = report::plugin_rows(&registry);
+    if json {
+        return match report::print_json(&rows) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("ovm: failed to encode JSON: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    for row in rows {
+        println!("{:<10} {:<40}", row.name, row.executables.join(", "));
     }
     ExitCode::SUCCESS
 }
 
-fn cmd_doctor(paths: &OpenVmPaths) -> ExitCode {
-    println!("root:      {}", paths.root.display());
-    println!("config:    {}", paths.config_file().display());
-    println!("shims:     {}", paths.shims_dir().display());
-    println!("installs:  {}", paths.installs_dir().display());
-    println!("cache:     {}", paths.cache_dir().display());
-    println!("plugins:   {}", paths.plugins_dir().display());
+fn cmd_doctor(paths: &OpenVmPaths, json: bool) -> ExitCode {
     let registry = registry(paths).unwrap_or_default();
-    println!("plugins loaded: {}", registry.names().count());
-    let shims_on_path = std::env::var_os("PATH")
-        .is_some_and(|path| std::env::split_paths(&path).any(|entry| entry == paths.shims_dir()));
-    if shims_on_path {
+    let report = report::doctor(paths, &registry);
+    if json {
+        return match report::print_json(&report) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("ovm: failed to encode JSON: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    println!("root:      {}", report.root.display());
+    println!("config:    {}", report.config.display());
+    println!("shims:     {}", report.shims.display());
+    println!("installs:  {}", report.installs.display());
+    println!("cache:     {}", report.cache.display());
+    println!("plugins:   {}", report.plugins.display());
+    println!("plugins loaded: {}", report.plugins_loaded);
+    println!("shim count: {}", report.shim_count);
+    if report.broken_shims.is_empty() {
+        println!("broken shims: none");
+    } else {
+        println!("broken shims: {}", report.broken_shims.join(", "));
+    }
+    if report.shims_on_path {
         println!("shims on PATH: yes");
     } else {
         println!("shims on PATH: no");
-        println!(
-            "hint:        export PATH=\"{}:$PATH\"",
-            paths.shims_dir().display()
-        );
+        println!("hint:        {}", path_setup_line(&report.shims));
     }
     ExitCode::SUCCESS
+}
+
+fn percentile(sorted_samples: &[u64], percentile: usize) -> u64 {
+    if sorted_samples.is_empty() {
+        return 0;
+    }
+    let rank = (sorted_samples.len() * percentile).div_ceil(100).max(1);
+    sorted_samples[rank.saturating_sub(1).min(sorted_samples.len() - 1)]
+}
+
+fn cmd_bench(
+    paths: &OpenVmPaths,
+    cwd: &Path,
+    executable: &str,
+    iterations: usize,
+    json: bool,
+) -> ExitCode {
+    if iterations == 0 {
+        eprintln!("ovm: --iterations must be greater than zero");
+        return ExitCode::FAILURE;
+    }
+    let mut samples = Vec::with_capacity(iterations);
+    for _ in 0..iterations {
+        let started = std::time::Instant::now();
+        if let Err(error) = resolve_executable(paths, cwd, executable) {
+            eprintln!("ovm: benchmark target cannot resolve: {error}");
+            return ExitCode::FAILURE;
+        }
+        samples.push(started.elapsed().as_micros() as u64);
+    }
+    samples.sort_unstable();
+    let total: u128 = samples.iter().map(|sample| u128::from(*sample)).sum();
+    let mean = total / iterations as u128;
+    let p50 = percentile(&samples, 50);
+    let p95 = percentile(&samples, 95);
+    let min = samples.first().copied().unwrap_or_default();
+    let max = samples.last().copied().unwrap_or_default();
+    if json {
+        let value = serde_json::json!({
+            "executable": executable,
+            "iterations": iterations,
+            "unit": "microseconds",
+            "min": min,
+            "mean": mean,
+            "p50": p50,
+            "p95": p95,
+            "max": max,
+        });
+        if report::print_json(&value).is_err() {
+            eprintln!("ovm: failed to encode JSON");
+            return ExitCode::FAILURE;
+        }
+    } else {
+        println!("shim resolution benchmark for `{executable}` ({iterations} iterations)");
+        println!("min:  {min}µs");
+        println!("mean: {mean}µs");
+        println!("p50:  {p50}µs");
+        println!("p95:  {p95}µs");
+        println!("max:  {max}µs");
+    }
+    if mean >= 10_000 {
+        eprintln!("ovm: warning: mean shim resolution is above the 10ms target");
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+fn cmd_mcp(paths: &OpenVmPaths, cwd: &Path) -> ExitCode {
+    match mcp::run(paths, cwd) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("ovm: mcp server failed: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn cmd_self_update(tag: Option<&str>) -> ExitCode {
+    match fetch::self_update(tag) {
+        Ok(backup) => {
+            println!(
+                "updated ovm; previous binary retained at {}",
+                backup.display()
+            );
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("ovm: self-update failed: {error}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 fn cmd_shim(paths: &OpenVmPaths, cwd: &Path, executable: &str, args: &[String]) -> ExitCode {
@@ -963,6 +1669,66 @@ mod tests {
                 ("node".to_string(), "22".to_string()),
                 ("python".to_string(), "3.13".to_string())
             ]
+        );
+    }
+
+    #[test]
+    fn parses_upgrade_tool_version_pairs_without_confusing_tools() {
+        let registry = Registry::builtin();
+        let args = vec![
+            "node".to_string(),
+            "22".to_string(),
+            "python".to_string(),
+            "go".to_string(),
+        ];
+        assert_eq!(
+            parse_upgrade_specs(&args, &registry).unwrap(),
+            vec![
+                ("node".to_string(), Some("22".to_string())),
+                ("python".to_string(), None),
+                ("go".to_string(), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn percentile_uses_nearest_rank_for_small_samples() {
+        let samples = vec![10, 20, 30, 40, 50];
+        assert_eq!(percentile(&samples, 50), 30);
+        assert_eq!(percentile(&samples, 95), 50);
+    }
+
+    #[test]
+    fn prune_plan_keeps_versions_matching_user_requirements() {
+        let root = std::env::temp_dir().join(format!("ovm-cli-prune-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let home = root.join("home");
+        let cwd = root.join("project");
+        std::fs::create_dir_all(home.join("installs/node/20.0.0")).unwrap();
+        std::fs::create_dir_all(home.join("installs/node/22.11.0")).unwrap();
+        std::fs::create_dir_all(&cwd).unwrap();
+        let paths = OpenVmPaths { root: home };
+        let mut user = UserConfig::default();
+        user.set("node", "22");
+        user.save(&paths.config_file()).unwrap();
+        let registry = Registry::builtin();
+        let candidates = prune_plan(&paths, &cwd, &registry);
+        assert_eq!(candidates, vec![("node".to_string(), "20.0.0".to_string())]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn lock_target_tools_canonicalizes_project_aliases() {
+        let project = ProjectConfig {
+            pins: vec![ovm_core::config::Pin {
+                tool: "nodejs".into(),
+                req: "22".into(),
+            }],
+            path: None,
+        };
+        assert_eq!(
+            lock_target_tools(&project, &Registry::builtin(), &[]),
+            vec!["node".to_string()]
         );
     }
 
