@@ -26,7 +26,10 @@ static-export landing site.
 - `packages/apps/desktop/rune/` — `ovm-desktop` package and binary (`OVM
   Desktop` display name): native Rune/rune-kit console over `ovm-core` +
   `ovm-cli`'s `fetch`/`report` modules. Standalone crate (excluded from the workspace,
-  own `Cargo.lock`). Own `AGENTS.md`.
+  own `Cargo.lock`). Own `AGENTS.md`. Because it is standalone, every Rust
+  workspace dependency bump (including Renovate PRs) must refresh its lockfile
+  with `cargo update -p <crate>` in that directory, or the desktop CI
+  `--locked` gate fails.
 - `packages/landing/` — `@open.version.manager/landing`, Next.js 16 static
   export → GitHub Pages at `/open.version.manager`. Own `AGENTS.md`.
 - `assets/` — canonical branding SVGs (`PiStack` glyph) + generated PNGs;
