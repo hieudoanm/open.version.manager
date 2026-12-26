@@ -2,7 +2,15 @@ use std::path::PathBuf;
 
 use rune::{AppHandle, TextEdit};
 
+use crate::actions::Job;
 use crate::data::{self, Snapshot, ToolRow};
+
+/// A finished background operation, newest last.
+pub struct OperationRecord {
+    pub label: String,
+    pub outcome: String,
+    pub ok: bool,
+}
 
 pub struct State {
     pub snapshot: Snapshot,
@@ -16,6 +24,16 @@ pub struct State {
     pub remote_for: Option<String>,
     /// Label of the in-flight background action, if any.
     pub busy: Option<String>,
+    /// Jobs waiting for the active operation to finish, oldest first.
+    pub queue: Vec<Job>,
+    /// Latest byte-level or stage progress for the active operation.
+    pub progress: Option<String>,
+    /// Cancellation has been requested for the active operation.
+    pub cancelling: bool,
+    /// Finished operations, newest last, capped at 20.
+    pub operations: Vec<OperationRecord>,
+    /// Whether the detail pane shows filesystem/PATH diagnostics.
+    pub show_doctor: bool,
     pub status: String,
     /// Light/dark override; `System` follows the OS appearance.
     pub theme: ThemeMode,
@@ -80,6 +98,11 @@ impl State {
             remote: Vec::new(),
             remote_for: None,
             busy: None,
+            queue: Vec::new(),
+            progress: None,
+            cancelling: false,
+            operations: Vec::new(),
+            show_doctor: false,
             status: String::new(),
             theme: ThemeMode::from_env(),
             handle,
@@ -112,6 +135,15 @@ impl State {
             .find(|row| row.name == name)
             .and_then(|row| row.req.clone())
             .unwrap_or_default();
+    }
+
+    /// Record a finished operation, keeping at most 20 entries.
+    pub fn record_operation(&mut self, label: String, outcome: String, ok: bool) {
+        self.operations.push(OperationRecord { label, outcome, ok });
+        if self.operations.len() > 20 {
+            let excess = self.operations.len() - 20;
+            self.operations.drain(..excess);
+        }
     }
 
     pub fn selected_row(&self) -> Option<&ToolRow> {

@@ -7,7 +7,7 @@ open.version.manager/
 ├── Cargo.toml              # workspace: members crates/*, pinned deps
 ├── crates/
 │   ├── ovm-core/           # library — all domain logic
-│   └── ovm/                # CLI package: lib (commands) + bin (shim dispatch)
+│   └── ovm-cli/            # CLI package: lib (commands/fetch/cache/MCP/TUI) + bin (shim dispatch)
 ├── packages/landing/       # Next.js static-export marketing site
 ├── assets/                 # branding sources → packages/landing/public
 └── docs/                   # this spec series
@@ -16,11 +16,13 @@ open.version.manager/
 ## Dependency direction
 
 ```text
-ovm (bin+lib) ──▶ ovm-core ──▶ std only + serde/toml/thiserror/dirs
+ovm-cli (bin+lib) ──▶ ovm-core ──▶ std only + serde/toml/thiserror/dirs
+ovm-desktop ─────▶ ovm-cli fetch/report + ovm-core
 ```
 
-`ovm-core` never depends on clap or process spawning; `ovm` is the only crate
-that reads argv/env and spawns processes.
+`ovm-core` never depends on clap or process spawning; `ovm-cli` owns network,
+archive extraction, shim execution, JSON reports and MCP stdio framing. The
+desktop orchestrates those library operations rather than reimplementing them.
 
 ## Data flow
 
@@ -39,10 +41,15 @@ shell ──▶ shim (~/.ovm/shims/node) or argv[0] dispatch
 ```text
 .ovm/
 ├── config.toml        # user defaults ([tools] table)
-├── installs/<tool>/<version>/bin/…   # content-addressed installs
-├── shims/<tool>       # PATH shims
+├── installs/<tool>/<version>/bin/…   # versioned installs
+│   └── .ovm-provenance.toml          # source/checksum/installer metadata
+├── installs/<tool>/.<version>.tmp-*  # hidden staged installs during extraction
+├── installs/<tool>/.<version>.backup-* # rollback copies during replacement
+├── shims/<tool>       # PATH shims (`.exe` copies on Windows)
 ├── plugins/*.toml     # custom plugin definitions
-├── cache/             # downloaded archives
+├── cache/             # downloaded runtime archives + metadata
+│   └── corepack/      # Corepack package-manager cache (not pruned as an artifact)
+├── windows-user-path.backup # Windows user PATH backup from `setup --apply-path`
 └── (per-project) ovm.lock
 ```
 
@@ -56,5 +63,12 @@ shell ──▶ shim (~/.ovm/shims/node) or argv[0] dispatch
 - **Shim via argv[0]**: the `ovm` binary doubles as every tool's shim —
   hardlink/copy/symlink into `~/.ovm/shims/` and dispatch on the file stem. No
   per-tool shim code.
-- **Lockfile in TOML**: same parser as config; checksums optional until fetchers
-  land.
+- **Lockfile in TOML**: same parser as config; exact versions plus optional
+  checksum/source provenance are consumed by `ovm sync`.
+- **Shared reports**: CLI JSON, TUI diagnostics, desktop doctor and MCP use the
+  same inventory/doctor/outdated report layer instead of divergent formatting
+  logic.
+- **Staged activation**: archive installers write hidden sibling staging
+  directories and activate only after executable/provenance verification. A
+  replaced directory is preserved as a hidden rollback copy, and an interrupted
+  replacement is recovered before reinstalling.

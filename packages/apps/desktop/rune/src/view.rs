@@ -85,6 +85,7 @@ fn tool_row(state: &State, entry: &ToolRow, k: &Kit) -> El {
     };
 
     let mut el_row = row()
+        .key(format!("tool-row-{}", entry.name))
         .w_full()
         .items_center()
         .gap(10.0)
@@ -138,14 +139,28 @@ fn sidebar(state: &State, k: &Kit) -> El {
         .map(|row| tool_row(state, row, k))
         .collect();
     col()
+        .key("tool-sidebar")
         .w(280.0)
         .h_full()
         .min_h(0.0)
-        .gap(8.0)
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        })
-        .children(rows)
+        .child(
+            col()
+                .key("tool-sidebar-scroll")
+                .grow(1.0)
+                .flex_basis(0.0)
+                .min_h(0.0)
+                .w_full()
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(
+                    col()
+                        .key("tool-sidebar-rows")
+                        .w_full()
+                        .gap(8.0)
+                        .children(rows),
+                ),
+        )
 }
 
 fn version_row(tool: String, version: String, busy: bool, k: &Kit) -> El {
@@ -183,12 +198,85 @@ fn version_row(tool: String, version: String, busy: bool, k: &Kit) -> El {
         )
 }
 
+fn doctor_card(state: &State, k: &Kit) -> El {
+    let doctor = &state.snapshot.doctor;
+    let broken = if doctor.broken_shims.is_empty() {
+        "none".to_string()
+    } else {
+        doctor.broken_shims.join(", ")
+    };
+    card(
+        vec![
+            row()
+                .w_full()
+                .items_center()
+                .child(
+                    text("Doctor")
+                        .font(heading(22.0, 600.0))
+                        .color(k.c.text_base),
+                )
+                .child(el().grow(1.0))
+                .child(badge(
+                    if doctor.shims_on_path {
+                        "PATH ok"
+                    } else {
+                        "PATH missing"
+                    },
+                    if doctor.shims_on_path {
+                        theme::success()
+                    } else {
+                        theme::warning()
+                    },
+                    k,
+                )),
+            text(format!("root: {}", doctor.root.display()))
+                .font(k.ty.mono)
+                .color(k.c.text_muted),
+            text(format!("config: {}", doctor.config.display()))
+                .font(k.ty.mono)
+                .color(k.c.text_muted),
+            text(format!("shims: {}", doctor.shims.display()))
+                .font(k.ty.mono)
+                .color(k.c.text_muted),
+            text(format!("installs: {}", doctor.installs.display()))
+                .font(k.ty.mono)
+                .color(k.c.text_muted),
+            text(format!("cache: {}", doctor.cache.display()))
+                .font(k.ty.mono)
+                .color(k.c.text_muted),
+            text(format!(
+                "plugins loaded: {} · shim count: {} · broken shims: {}",
+                doctor.plugins_loaded, doctor.shim_count, broken
+            ))
+            .font(k.ty.small)
+            .color(if doctor.broken_shims.is_empty() {
+                k.c.text_muted
+            } else {
+                theme::danger()
+            }),
+            small_button(
+                "Back to tools",
+                ButtonVariant::Outline,
+                false,
+                |s: &mut State| s.show_doctor = false,
+                k,
+            ),
+        ],
+        k,
+    )
+    .key("tool-detail-card")
+}
+
 fn detail(state: &State, k: &Kit) -> El {
+    if state.show_doctor {
+        return doctor_card(state, k);
+    }
     let Some(entry) = state.selected_row() else {
         return card(
             vec![text("Select a tool on the left.").color(k.c.text_muted)],
             k,
-        );
+        )
+        .key("tool-detail-card");
     };
     let tool = entry.name.clone();
     let busy = state.busy.is_some();
@@ -413,7 +501,7 @@ fn detail(state: &State, k: &Kit) -> El {
         children.extend(remote_els);
     }
 
-    card(children, k)
+    card(children, k).key("tool-detail-card")
 }
 
 fn header(state: &State, k: &Kit) -> El {
@@ -424,7 +512,7 @@ fn header(state: &State, k: &Kit) -> El {
         .child(
             col()
                 .child(
-                    text("OpenVM")
+                    text("OVM Desktop")
                         .font(heading(20.0, 650.0))
                         .color(k.c.text_base),
                 )
@@ -448,6 +536,13 @@ fn header(state: &State, k: &Kit) -> El {
             |s: &mut State| actions::refresh(s),
             k,
         ))
+        .child(small_button(
+            "Doctor",
+            ButtonVariant::Outline,
+            state.busy.is_some(),
+            |s: &mut State| s.show_doctor = !s.show_doctor,
+            k,
+        ))
         .child(
             Button::new(state.theme.label())
                 .variant(ButtonVariant::Outline)
@@ -455,6 +550,95 @@ fn header(state: &State, k: &Kit) -> El {
                 .on_press(|s: &mut State| s.theme = s.theme.cycle())
                 .build(k),
         )
+}
+
+fn operations_panel(state: &State, k: &Kit) -> El {
+    let mut children: Vec<El> = Vec::new();
+    if let Some(active) = &state.busy {
+        let mut line = row()
+            .w_full()
+            .items_center()
+            .gap(10.0)
+            .child(badge("active", theme::accent(), k))
+            .child(
+                text(active.clone())
+                    .font(k.ty.small)
+                    .color(k.c.text_base)
+                    .truncate(),
+            )
+            .child(el().grow(1.0))
+            .child(
+                Button::new("Cancel")
+                    .variant(ButtonVariant::Ghost)
+                    .control_size(ControlSize::Small)
+                    .disabled(state.cancelling)
+                    .on_press(|s: &mut State| actions::cancel_active(s))
+                    .build(k),
+            );
+        if state.cancelling {
+            line = line.child(
+                text("cancelling…")
+                    .font(k.ty.caption())
+                    .color(theme::warning()),
+            );
+        }
+        children.push(line);
+        if let Some(progress) = &state.progress {
+            children.push(
+                text(progress.clone())
+                    .font(k.ty.caption())
+                    .color(k.c.text_faint)
+                    .truncate(),
+            );
+        }
+    }
+    for (index, job) in state.queue.iter().enumerate() {
+        children.push(
+            row()
+                .w_full()
+                .items_center()
+                .gap(10.0)
+                .child(badge("queued", theme::warning(), k))
+                .child(
+                    text(job.label())
+                        .font(k.ty.small)
+                        .color(k.c.text_muted)
+                        .truncate(),
+                )
+                .child(el().grow(1.0))
+                .child(
+                    Button::new("Drop")
+                        .variant(ButtonVariant::Ghost)
+                        .control_size(ControlSize::Small)
+                        .on_press(move |s: &mut State| actions::remove_queued(s, index))
+                        .build(k),
+                ),
+        );
+    }
+    for operation in state.operations.iter().rev().take(4).rev() {
+        children.push(
+            row()
+                .w_full()
+                .items_center()
+                .gap(10.0)
+                .child(badge(
+                    if operation.ok { "done" } else { "failed" },
+                    if operation.ok {
+                        theme::success()
+                    } else {
+                        theme::danger()
+                    },
+                    k,
+                ))
+                .child(
+                    text(format!("{} — {}", operation.label, operation.outcome))
+                        .font(k.ty.caption())
+                        .color(k.c.text_faint)
+                        .truncate(),
+                ),
+        );
+    }
+    col().w_full().gap(6.0).children(children)
 }
 
 fn status_bar(state: &State, k: &Kit) -> El {
@@ -495,36 +679,49 @@ fn status_bar(state: &State, k: &Kit) -> El {
 }
 
 pub fn view(state: &State, k: &Kit) -> El {
-    let content = col()
-        .w_full()
-        .px(22.0)
-        .py(18.0)
-        .gap(14.0)
-        .child(el().h(8.0))
-        .child(header(state, k))
-        .child(
-            row()
-                .w_full()
-                .gap(14.0)
-                .items_start()
-                .child(sidebar(state, k))
-                .child(detail(state, k).grow(1.0).flex_basis(0.0).min_w(0.0)),
-        )
-        .child(status_bar(state, k))
-        .child(
-            text("Native Rust · Rune GPU interface · ovm-core + plugin fetchers")
-                .font(k.ty.caption())
-                .color(k.c.text_faint),
-        );
-
     col().w_full().h_full().fill(k.c.page).child(
         col()
             .w_full()
             .h_full()
             .min_h(0.0)
-            .scroll(ScrollSpec {
-                stick_bottom: false,
+            .px(22.0)
+            .py(18.0)
+            .gap(14.0)
+            .child(el().h(8.0))
+            .child(header(state, k))
+            .child(
+                row()
+                    .w_full()
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .gap(14.0)
+                    .child(sidebar(state, k))
+                    .child(
+                        col()
+                            .key("tool-detail-scroll")
+                            .grow(1.0)
+                            .flex_basis(0.0)
+                            .min_w(0.0)
+                            .h_full()
+                            .min_h(0.0)
+                            .scroll(ScrollSpec {
+                                stick_bottom: false,
+                            })
+                            .child(detail(state, k)),
+                    ),
+            )
+            .child({
+                if state.busy.is_some() || !state.queue.is_empty() || !state.operations.is_empty() {
+                    operations_panel(state, k).key("operations-panel")
+                } else {
+                    el().key("operations-panel")
+                }
             })
-            .child(content),
+            .child(status_bar(state, k))
+            .child(
+                text("Native Rust · Rune GPU interface · ovm-core + plugin fetchers")
+                    .font(k.ty.caption())
+                    .color(k.c.text_faint),
+            ),
     )
 }

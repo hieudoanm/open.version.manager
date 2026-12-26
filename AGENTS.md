@@ -15,22 +15,27 @@ static-export landing site.
   `plugin` (builtin + TOML custom plugin registry), `resolve` (project → user
   resolution), `lockfile` (`ovm.lock`). Own `AGENTS.md`.
 - `crates/ovm-cli/` — `ovm-cli` package: `src/lib.rs` clap command
-  implementations, `src/fetch.rs` runtime download/install/execution backends
+  implementations, `src/cache.rs` cache management, `src/report.rs` shared
+  inventory/doctor/outdated data, `src/mcp.rs` stdio MCP server,
+  `src/tui/` ratatui terminal UI, `src/fetch.rs` runtime
+  download/install/execution backends
   (Node.js, Go, Python 3, Rust, Java, Kotlin, Bun, Deno, Ruby), `src/main.rs`
   thin binary + shim dispatch
   (argv[0] stem matching a plugin executable re-dispatches to `ovm shim <tool>`).
   Own `AGENTS.md`.
-- `packages/apps/desktop/rune/` — `ovm-desktop` package, `openvm` binary:
-  native Rune/rune-kit console over `ovm-core` + `ovm-cli`'s `fetch` module.
-  Standalone crate (excluded from the workspace, own `Cargo.lock`). Own
-  `AGENTS.md`.
+- `packages/apps/desktop/rune/` — `ovm-desktop` package and binary (`OVM
+  Desktop` display name): native Rune/rune-kit console over `ovm-core` +
+  `ovm-cli`'s `fetch`/`report` modules. Standalone crate (excluded from the workspace,
+  own `Cargo.lock`). Own `AGENTS.md`.
 - `packages/landing/` — `@open.version.manager/landing`, Next.js 16 static
   export → GitHub Pages at `/open.version.manager`. Own `AGENTS.md`.
 - `assets/` — canonical branding SVGs (`PiStack` glyph) + generated PNGs;
   `packages/landing/public/` is generated output, never hand-edit.
 - `docs/` — numbered spec series `00-overview` … `12-operations`.
-- `.github/workflows/` — `ci-cli.yaml` (Rust gate), `ci-landing.yaml` (landing +
-  Pages deploy), `ci-release.yaml` (binary releases).
+- `.github/workflows/` — `ci-cli.yaml` (CLI gate incl. Windows quality),
+  `ci-desktop.yaml` (desktop gate), `ci-landing.yaml` (landing + Pages deploy),
+  `ci-release.yaml` (binary/DMG releases), `ci-windows-runtime.yaml` (manual
+  real-host Windows runtime matrix).
 - `scripts/` — reserved for install/release helpers.
 
 ## Commands
@@ -67,6 +72,8 @@ make check          # full local gate
 - Branding: edit `assets/branding/svg/` only (Phosphor `PiStack` glyph), then
   `svg-to-png.sh` + `sync-assets.sh`.
 - Docs: keep `docs/` and per-crate `AGENTS.md` in sync with behavior changes.
+  In particular document destructive commands (`prune --yes`), provenance
+  limitations, mirror/offline behavior and Windows caveats accurately.
 
 ## Validation
 

@@ -1,0 +1,59 @@
+name: CI / Desktop
+
+permissions:
+  contents: read
+
+'on':
+  push:
+    branches: ['master']
+    paths:
+      - 'packages/apps/desktop/rune/**'
+      - 'crates/ovm-core/**'
+      - 'crates/ovm-cli/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/ci-desktop.yaml'
+  pull_request:
+    paths:
+      - 'packages/apps/desktop/rune/**'
+      - 'crates/ovm-core/**'
+      - 'crates/ovm-cli/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/ci-desktop.yaml'
+  workflow_dispatch:
+
+concurrency:
+  group:
+    ci-desktop-${{ github.workflow }}-${{ github.event.pull_request.number ||
+    github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop-quality:
+    name: Desktop - Quality
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: packages/apps/desktop/rune
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2.9.3
+      - name: Check formatting
+        run: cargo fmt -- --check
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Test
+        run: OVM_HOME="$RUNNER_TEMP/ovm" cargo test --locked
+      - name: Build
+        run: cargo build --locked
+      - name: Package macOS app
+        run: ./scripts/package-app.sh

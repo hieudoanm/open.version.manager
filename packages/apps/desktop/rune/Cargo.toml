@@ -1,16 +1,16 @@
 [package]
 name = "ovm-desktop"
-version = "0.1.0"
+version = "0.0.1"
 edition = "2021"
 license = "MIT"
-description = "OpenVM — native desktop console for the ovm version manager, built with Rune"
+description = "OVM Desktop — native desktop console for the ovm version manager, built with Rune"
 
 [lib]
 name = "ovm_desktop"
 path = "src/lib.rs"
 
 [[bin]]
-name = "openvm"
+name = "ovm-desktop"
 path = "src/main.rs"
 
 # Standalone crate: excluded from the root Cargo workspace (Rune is pinned by
@@ -19,7 +19,7 @@ path = "src/main.rs"
 rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false, features = ["shell-layout", "table", "extra-widgets"] }
 ovm-core = { path = "../../../../crates/ovm-core" }
-ovm-cli = { path = "../../../../crates/ovm-cli" }
+ovm-cli = { path = "../../../../crates/ovm-cli", default-features = false }
 toml = "=1.2.3"
 
 [dev-dependencies]

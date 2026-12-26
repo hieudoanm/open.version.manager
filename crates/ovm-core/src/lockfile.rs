@@ -49,12 +49,22 @@ impl Lockfile {
     }
 
     pub fn lock(&mut self, tool: &str, version: &str, checksum: Option<String>) {
+        self.lock_with_source(tool, version, checksum, None);
+    }
+
+    pub fn lock_with_source(
+        &mut self,
+        tool: &str,
+        version: &str,
+        checksum: Option<String>,
+        url: Option<String>,
+    ) {
         self.tools.insert(
             tool.to_string(),
             LockedTool {
                 version: version.to_string(),
                 checksum,
-                url: None,
+                url,
             },
         );
     }

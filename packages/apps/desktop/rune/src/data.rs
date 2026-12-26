@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use ovm_cli::report::{self, DoctorReport};
 use ovm_core::{resolve, OpenVmPaths, ProjectConfig, Registry, ResolutionSource, UserConfig};
 
 /// One row in the tool list: registry membership, resolved version,
@@ -31,6 +32,8 @@ pub struct Snapshot {
     /// `.ovm.toml`/`.tool-versions` discovered for `cwd`, if any.
     pub project_config: Option<PathBuf>,
     pub lock_file: PathBuf,
+    /// Filesystem/PATH diagnostic report captured with the snapshot.
+    pub doctor: DoctorReport,
     /// `OVM_MOCK=1` — canned rows for e2e/screenshots.
     pub mock: bool,
 }
@@ -116,6 +119,7 @@ pub fn load_snapshot(cwd: &Path) -> Snapshot {
         cwd: cwd.to_path_buf(),
         project_config: project.path.clone(),
         lock_file: paths.lock_file(cwd),
+        doctor: report::doctor(&paths, &registry),
         mock: false,
     }
 }
@@ -222,6 +226,18 @@ pub fn mock_snapshot(cwd: &Path) -> Snapshot {
         cwd: cwd.to_path_buf(),
         project_config: Some(cwd.join(".ovm.toml")),
         lock_file: cwd.join("ovm.lock"),
+        doctor: DoctorReport {
+            root: PathBuf::from("~/.ovm"),
+            config: PathBuf::from("~/.ovm/config.toml"),
+            shims: PathBuf::from("~/.ovm/shims"),
+            installs: PathBuf::from("~/.ovm/installs"),
+            cache: PathBuf::from("~/.ovm/cache"),
+            plugins: PathBuf::from("~/.ovm/plugins"),
+            plugins_loaded: 10,
+            shim_count: 18,
+            broken_shims: Vec::new(),
+            shims_on_path: true,
+        },
         mock: true,
     }
 }

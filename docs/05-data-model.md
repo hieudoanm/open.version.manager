@@ -60,11 +60,49 @@ version = 1
 
 [tools.node]
 version = "22.14.0"
-checksum = "sha256:…"        # optional until fetchers land
+checksum = "abcdef…"            # optional artifact sha256
 url = "https://nodejs.org/dist/v22.14.0/…"
 ```
 
 `Lockfile { version: u32, tools: BTreeMap<String, LockedTool> }`.
+
+## `<install>/.ovm-provenance.toml` — install provenance
+
+```toml
+tool = "node"
+version = "22.14.0"
+installer = "ovm-cli 0.0.1"
+installed_at_unix = 1770000000
+
+[[artifacts]]
+file = "node-v22.14.0-darwin-arm64.tar.gz"
+url = "https://nodejs.org/dist/v22.14.0/node-v22.14.0-darwin-arm64.tar.gz"
+checksum = "abcdef…"
+```
+
+Written after successful installs when the fetcher knows artifact metadata.
+`ovm lock` copies the first artifact checksum/URL into `ovm.lock`; `ovm sync`
+fails closed when locked metadata disagrees with installed provenance.
+Archives are extracted into hidden `.<version>.tmp-*` sibling directories and
+activated only after verification. Hidden `.<version>.backup-*` directories
+are temporary rollback copies; resolution and inventory ignore dot-prefixed
+version directories.
+
+## `$OVM_HOME/cache` — download cache
+
+Runtime archives are stored flat under `cache/`; remote metadata responses are
+stored under `cache/metadata/`; Corepack uses `cache/corepack/` by default.
+`ovm cache list` classifies entries as artifact, metadata or Corepack state.
+`cache prune` removes only artifact files not referenced by any install
+provenance. `cache clean` removes artifacts and refreshable metadata. Neither
+operation removes Corepack state.
+
+## `$OVM_HOME/windows-user-path.backup` — Windows PATH backup
+
+`ovm setup --apply-path` writes the original user PATH here before prepending
+the shim directory through the Windows user environment. The file is not
+overwritten on subsequent applies, so `ovm setup --restore-path` restores the
+first saved value.
 
 ## Requirement grammar (`Version::satisfies`)
 

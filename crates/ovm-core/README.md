@@ -7,14 +7,14 @@ user/project configuration, the plugin registry, version resolution, and
 
 ## Modules
 
-| Module     | Contents                                                                      |
-| ---------- | ----------------------------------------------------------------------------- |
-| `version`  | `Version` — parse/compare + `satisfies()` (`22`, `>=20`, `~3.12`, exact)      |
-| `paths`    | `OpenVmPaths` — `$OVM_HOME` or `~/.ovm` layout                                |
-| `config`   | `UserConfig` (`config.toml`), `ProjectConfig` (`.ovm.toml`, `.tool-versions`) |
-| `plugin`   | `Registry` — builtin + custom TOML plugins                                    |
-| `resolve`  | `resolve()` — project → user resolution order                                 |
-| `lockfile` | `Lockfile` — `ovm.lock` records                                               |
+| Module     | Contents                                                                                             |
+| ---------- | ---------------------------------------------------------------------------------------------------- |
+| `version`  | `Version` — parse/compare + `satisfies()` (`22`, `>=20`, `~3.12`, exact)                             |
+| `paths`    | `OpenVmPaths` — `$OVM_HOME` or `~/.ovm` layout                                                       |
+| `config`   | `UserConfig` (`config.toml`), `ProjectConfig` (`.ovm.toml`, `.tool-versions`, runtime version files) |
+| `plugin`   | `Registry` — builtin + custom TOML plugins                                                           |
+| `resolve`  | `resolve()` — project → user resolution order                                                        |
+| `lockfile` | `Lockfile` — `ovm.lock` version/checksum/source records                                              |
 
 ## Commands
 

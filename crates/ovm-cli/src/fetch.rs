@@ -1,9 +1,10 @@
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use ovm_core::{OpenVmPaths, Version};
@@ -76,6 +77,128 @@ impl Runtime {
     }
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct InstallArtifact {
+    pub file: String,
+    pub url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checksum: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct InstallProvenance {
+    pub tool: String,
+    pub version: String,
+    pub installer: String,
+    pub installed_at_unix: u64,
+    #[serde(default)]
+    pub artifacts: Vec<InstallArtifact>,
+}
+
+pub fn provenance(dir: &Path) -> Option<InstallProvenance> {
+    let text = fs::read_to_string(dir.join(".ovm-provenance.toml")).ok()?;
+    toml::from_str(&text).ok()
+}
+
+/// Verify that an existing installation can reproduce the exact artifact
+/// recorded in `ovm.lock`. Missing lock metadata only constrains the exact
+/// version; present checksums and source URLs must both match the same
+/// recorded artifact.
+pub fn validate_locked_provenance(
+    dir: &Path,
+    tool: &str,
+    version: &str,
+    checksum: Option<&str>,
+    url: Option<&str>,
+) -> FetchResult<()> {
+    let provenance = provenance(dir).ok_or_else(|| {
+        error(format!(
+            "missing install provenance for {tool}@{version}; reinstall it before syncing from a lockfile"
+        ))
+    })?;
+    if provenance.tool != tool || provenance.version != version {
+        return Err(error(format!(
+            "install provenance mismatch for {tool}@{version}: metadata describes {}@{}",
+            provenance.tool, provenance.version
+        )));
+    }
+    if checksum.is_none() && url.is_none() {
+        return Ok(());
+    }
+    let artifact = provenance
+        .artifacts
+        .iter()
+        .find(|artifact| {
+            checksum.is_some_and(|expected| {
+                artifact
+                    .checksum
+                    .as_deref()
+                    .is_some_and(|actual| expected.eq_ignore_ascii_case(actual))
+            })
+        })
+        .or_else(|| {
+            provenance
+                .artifacts
+                .iter()
+                .find(|artifact| url.is_some_and(|expected| artifact.url == expected))
+        });
+    let Some(artifact) = artifact else {
+        return Err(error(format!(
+            "locked artifact metadata for {tool}@{version} is not present in install provenance"
+        )));
+    };
+    if let Some(expected) = checksum {
+        let matches = artifact
+            .checksum
+            .as_deref()
+            .is_some_and(|actual| expected.eq_ignore_ascii_case(actual));
+        if !matches {
+            return Err(error(format!(
+                "locked checksum mismatch for {tool}@{version}"
+            )));
+        }
+    }
+    if let Some(expected) = url
+        && artifact.url != expected
+    {
+        return Err(error(format!(
+            "locked source URL mismatch for {tool}@{version}"
+        )));
+    }
+    Ok(())
+}
+
+fn write_provenance(
+    dir: &Path,
+    tool: &str,
+    version: &str,
+    artifacts: Vec<InstallArtifact>,
+) -> FetchResult<()> {
+    let installed_at_unix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    let provenance = InstallProvenance {
+        tool: tool.to_string(),
+        version: version.to_string(),
+        installer: format!("ovm-cli {}", env!("CARGO_PKG_VERSION")),
+        installed_at_unix,
+        artifacts,
+    };
+    let text = toml::to_string_pretty(&provenance)
+        .map_err(|e| error(format!("failed to encode provenance: {e}")))?;
+    fs::write(dir.join(".ovm-provenance.toml"), text)
+        .map_err(|e| io_error("failed to write install provenance", e))
+}
+
+fn install_artifact(file: String, url: String, checksum: Option<String>) -> InstallArtifact {
+    InstallArtifact {
+        file,
+        url,
+        checksum,
+    }
+}
+
 #[derive(Debug)]
 pub enum FetchError {
     Message(String),
@@ -101,6 +224,113 @@ fn io_error(context: &str, err: io::Error) -> FetchError {
     error(format!("{context}: {err}"))
 }
 
+static CANCELLATION_REQUESTED: AtomicBool = AtomicBool::new(false);
+type ProgressHandler = Box<dyn Fn(String) + Send + Sync>;
+static PROGRESS_HANDLER: std::sync::Mutex<Option<ProgressHandler>> = std::sync::Mutex::new(None);
+
+pub fn set_progress_handler(handler: Option<ProgressHandler>) {
+    if let Ok(mut current) = PROGRESS_HANDLER.lock() {
+        *current = handler;
+    }
+}
+
+fn progress(message: impl Into<String>) {
+    if let Ok(current) = PROGRESS_HANDLER.lock()
+        && let Some(handler) = current.as_ref()
+    {
+        handler(message.into());
+    }
+}
+
+pub fn request_cancellation() {
+    CANCELLATION_REQUESTED.store(true, Ordering::Relaxed);
+}
+
+pub fn clear_cancellation() {
+    CANCELLATION_REQUESTED.store(false, Ordering::Relaxed);
+}
+
+fn cancellation_requested() -> bool {
+    CANCELLATION_REQUESTED.load(Ordering::Relaxed)
+}
+
+fn cancellable_status(
+    command: &mut Command,
+    context: &str,
+) -> FetchResult<std::process::ExitStatus> {
+    let mut child = command
+        .spawn()
+        .map_err(|e| io_error(&format!("failed to start {context}"), e))?;
+    loop {
+        if cancellation_requested() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error(format!("{context} cancelled")));
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status),
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
+            Err(err) => return Err(io_error(&format!("failed to wait for {context}"), err)),
+        }
+    }
+}
+
+fn format_bytes(bytes: u64) -> String {
+    const UNITS: &[&str] = &["B", "KiB", "MiB", "GiB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} {}", UNITS[unit])
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
+    }
+}
+
+/// Wait for a curl download while reporting byte-level progress: the
+/// partially written temporary file is the ground truth for bytes received,
+/// and the rate comes from consecutive samples one second apart.
+fn download_with_progress(
+    command: &mut Command,
+    temporary: &Path,
+    file_name: &str,
+) -> FetchResult<std::process::ExitStatus> {
+    let mut child = command
+        .spawn()
+        .map_err(|e| io_error("failed to start download", e))?;
+    let mut last_report = std::time::Instant::now();
+    let mut last_size = 0u64;
+    loop {
+        if cancellation_requested() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error("download cancelled"));
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status),
+            Ok(None) => {
+                let size = fs::metadata(temporary).map(|meta| meta.len()).unwrap_or(0);
+                let elapsed = last_report.elapsed();
+                if elapsed >= std::time::Duration::from_secs(1) && size != last_size {
+                    let rate = (size - last_size) as f64 / elapsed.as_secs_f64();
+                    progress(format!(
+                        "downloading {file_name}: {} @ {}/s",
+                        format_bytes(size),
+                        format_bytes(rate as u64)
+                    ));
+                    last_report = std::time::Instant::now();
+                    last_size = size;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            Err(err) => return Err(io_error("failed to wait for download", err)),
+        }
+    }
+}
+
 pub fn remote_versions(tool: &str) -> FetchResult<Vec<String>> {
     let Some(runtime) = Runtime::from_tool(tool) else {
         return Err(error(format!("no remote version provider for `{tool}`")));
@@ -118,6 +348,140 @@ pub fn remote_versions(tool: &str) -> FetchResult<Vec<String>> {
         Runtime::Bun => bun_versions(),
         Runtime::Deno => deno_versions(),
         Runtime::Ruby => ruby_versions(),
+    }
+}
+
+/// A remote version annotated with whatever release metadata the upstream
+/// index publishes. Fields are absent rather than guessed when the upstream
+/// does not provide them.
+#[derive(Clone, Debug, Serialize)]
+pub struct RemoteVersion {
+    pub version: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    pub prerelease: bool,
+}
+
+impl RemoteVersion {
+    fn heuristic(version: String) -> Self {
+        let prerelease = version.contains('-');
+        Self {
+            version,
+            date: None,
+            label: None,
+            prerelease,
+        }
+    }
+}
+
+fn node_version_info() -> FetchResult<Vec<RemoteVersion>> {
+    let body = download_string("https://nodejs.org/dist/index.json")?;
+    let releases: Vec<NodeRelease> = serde_json::from_str(&body)
+        .map_err(|e| error(format!("invalid Node.js release index: {e}")))?;
+    Ok(releases
+        .into_iter()
+        .map(|release| {
+            let version = release.version.trim_start_matches('v').to_string();
+            let label = match &release.lts {
+                serde_json::Value::String(codename) => Some(format!("LTS {codename}")),
+                _ => None,
+            };
+            RemoteVersion {
+                prerelease: version.contains('-'),
+                version,
+                date: release.date,
+                label,
+            }
+        })
+        .collect())
+}
+
+fn github_version_info(
+    repo: &str,
+    per_page: usize,
+    pages: usize,
+    version_of: impl Fn(&GithubRelease) -> Option<String>,
+) -> FetchResult<Vec<RemoteVersion>> {
+    let mut versions = Vec::new();
+    for release in github_releases(repo, per_page, pages)? {
+        if let Some(version) = version_of(&release) {
+            versions.push(RemoteVersion {
+                version,
+                date: release.published_at.clone(),
+                label: None,
+                prerelease: release.prerelease,
+            });
+        }
+    }
+    versions.sort_by(|a, b| compare_versions(&b.version, &a.version));
+    let mut seen = std::collections::HashSet::new();
+    versions.retain(|version| seen.insert(version.version.clone()));
+    Ok(versions)
+}
+
+fn python_version_info() -> FetchResult<Vec<RemoteVersion>> {
+    let mut versions = Vec::new();
+    for release in python_releases(3)? {
+        for asset in &release.assets {
+            if let Some(version) = parse_cpython_asset_version_variant(&asset.name) {
+                versions.push(RemoteVersion {
+                    prerelease: release.prerelease,
+                    version,
+                    date: release.published_at.clone(),
+                    label: None,
+                });
+            }
+        }
+    }
+    versions.sort_by(|a, b| compare_versions(&b.version, &a.version));
+    let mut seen = std::collections::HashSet::new();
+    versions.retain(|version| seen.insert(version.version.clone()));
+    Ok(versions)
+}
+
+/// Remote versions with upstream release metadata where the index provides
+/// it: Node.js dates and LTS codenames, GitHub-backed runtimes publish dates
+/// and accurate prerelease flags, Rust channel labels.
+pub fn remote_version_info(tool: &str) -> FetchResult<Vec<RemoteVersion>> {
+    let Some(runtime) = Runtime::from_tool(tool) else {
+        return Err(error(format!("no remote version provider for `{tool}`")));
+    };
+    match runtime {
+        Runtime::Node => node_version_info(),
+        Runtime::Python => python_version_info(),
+        Runtime::Kotlin => github_version_info("JetBrains/kotlin", 30, 3, kotlin_release_version),
+        Runtime::Bun => github_version_info("oven-sh/bun", 30, 2, |release| {
+            release.tag_name.strip_prefix("bun-v").map(str::to_string)
+        }),
+        Runtime::Deno => github_version_info("denoland/deno", 30, 2, |release| {
+            let tag = release.tag_name.trim_start_matches('v');
+            (release.tag_name.starts_with('v')
+                && tag.chars().next().is_some_and(|c| c.is_ascii_digit())
+                && release
+                    .assets
+                    .iter()
+                    .any(|asset| asset.name.starts_with("deno-") && asset.name.ends_with(".zip")))
+            .then(|| tag.to_string())
+        }),
+        Runtime::Rust => Ok(remote_versions(tool)?
+            .into_iter()
+            .map(|version| {
+                let label = matches!(version.as_str(), "stable" | "beta" | "nightly")
+                    .then(|| "channel".to_string());
+                RemoteVersion {
+                    version,
+                    date: None,
+                    label,
+                    prerelease: false,
+                }
+            })
+            .collect()),
+        _ => Ok(remote_versions(tool)?
+            .into_iter()
+            .map(RemoteVersion::heuristic)
+            .collect()),
     }
 }
 
@@ -139,6 +503,17 @@ pub fn resolve_remote(tool: &str, req: &str) -> FetchResult<String> {
             Ok(normalized)
         };
     }
+    if runtime == Runtime::Java
+        && let Some((base, variant)) = normalized.split_once('+')
+    {
+        if !matches!(variant, "jdk" | "jre") {
+            return Err(error(format!(
+                "unsupported Java image variant `{variant}`; use +jdk or +jre"
+            )));
+        }
+        let resolved = resolve_remote(tool, base)?;
+        return Ok(format!("{resolved}+{variant}"));
+    }
     if looks_exact(&normalized) && normalized != "latest" {
         return Ok(normalized);
     }
@@ -146,13 +521,19 @@ pub fn resolve_remote(tool: &str, req: &str) -> FetchResult<String> {
     if normalized == "latest" {
         return versions
             .iter()
+            .filter(|version| !version.contains('+'))
             .find(|version| !version.contains('-'))
             .or_else(|| versions.first())
             .cloned()
             .ok_or_else(|| error(format!("no remote {} versions found", runtime.canonical())));
     }
+    let requested_variant = normalized.split_once('+').map(|(_, variant)| variant);
     versions
         .into_iter()
+        .filter(|version| match requested_variant {
+            Some(variant) => version.split_once('+').map(|(_, found)| found) == Some(variant),
+            None => !version.contains('+'),
+        })
         .filter(|version| normalized.contains('-') || !version.contains('-'))
         .filter(|version| satisfies_req(version, &normalized))
         .max_by(|a, b| compare_versions(a, b))
@@ -185,32 +566,200 @@ fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
     }
 }
 
+/// Remove duplicate versions regardless of adjacency: variants such as
+/// `3.13.1+freethreaded` compare equal to their plain core, so a stable
+/// numeric sort does not reliably place identical strings next to each other
+/// for `dedup` to work.
+fn dedup_versions(versions: &mut Vec<String>) {
+    let mut seen = std::collections::HashSet::new();
+    versions.retain(|version| seen.insert(version.clone()));
+}
+
 pub fn install(paths: &OpenVmPaths, tool: &str, version: &str) -> FetchResult<PathBuf> {
     let Some(runtime) = Runtime::from_tool(tool) else {
         return Err(error(format!("no installer for `{tool}`")));
     };
     let canonical = runtime.canonical();
     let dir = paths.install_dir(canonical, version);
-    if dir.join("bin").is_dir() || runtime == Runtime::Rust && dir.is_dir() {
+    if install_present(paths, runtime, version) {
         return Ok(dir);
     }
-    match runtime {
-        Runtime::Node => install_node(paths, version)?,
-        Runtime::Python => install_python(paths, version)?,
-        Runtime::Go => install_go(paths, version)?,
-        Runtime::Rust => install_rust(paths, version)?,
-        Runtime::Java => install_java(paths, version)?,
-        Runtime::Kotlin => install_kotlin(paths, version)?,
-        Runtime::Swift => {
-            return Err(error(
-                "Swift toolchains cannot be installed by ovm; use swiftly (https://swift.org/install)",
-            ));
-        }
-        Runtime::Bun => install_bun(paths, version)?,
-        Runtime::Deno => install_deno(paths, version)?,
-        Runtime::Ruby => install_ruby(paths, version)?,
+    if recover_interrupted_install(&dir)? && install_present(paths, runtime, version) {
+        return Ok(dir);
     }
+    if let Some(parent) = dir.parent() {
+        fs::create_dir_all(parent).map_err(|e| io_error("failed to create install parent", e))?;
+    }
+    let process_id = std::process::id();
+    let staging = dir.with_file_name(format!(".{version}.tmp-{process_id}"));
+    if staging.exists() {
+        fs::remove_dir_all(&staging).map_err(|e| io_error("failed to clean install staging", e))?;
+    }
+    let result = match runtime {
+        Runtime::Node => install_node(paths, version, &staging),
+        Runtime::Python => install_python(paths, version, &staging),
+        Runtime::Go => install_go(paths, version, &staging),
+        Runtime::Rust => install_rust(paths, version, &staging),
+        Runtime::Java => install_java(paths, version, &staging),
+        Runtime::Kotlin => install_kotlin(paths, version, &staging),
+        Runtime::Swift => Err(error(
+            "Swift toolchains cannot be installed by ovm; use swiftly (https://swift.org/install)",
+        )),
+        Runtime::Bun => install_bun(paths, version, &staging),
+        Runtime::Deno => install_deno(paths, version, &staging),
+        Runtime::Ruby => install_ruby(paths, version, &staging),
+    };
+    if let Err(err) = result {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(err);
+    }
+    commit_staged_install(&staging, &dir)?;
     Ok(dir)
+}
+
+/// Restore the preserved copy when a process was interrupted in the small
+/// directory-replacement window before a staged install could be activated.
+fn recover_interrupted_install(dir: &Path) -> FetchResult<bool> {
+    if dir.exists() {
+        return Ok(false);
+    }
+    let Some(parent) = dir.parent() else {
+        return Ok(false);
+    };
+    let Some(version) = dir.file_name().and_then(|name| name.to_str()) else {
+        return Ok(false);
+    };
+    let prefix = format!(".{version}.backup-");
+    let mut backups: Vec<PathBuf> = match fs::read_dir(parent) {
+        Ok(entries) => entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with(&prefix))
+            })
+            .collect(),
+        Err(_) => return Ok(false),
+    };
+    backups.sort();
+    let Some(backup) = backups.pop() else {
+        return Ok(false);
+    };
+    fs::rename(&backup, dir).map_err(|e| io_error("failed to restore interrupted install", e))?;
+    Ok(true)
+}
+
+/// Move a fully verified staging install into place. A pre-existing final
+/// directory is moved aside first and restored if activation fails, so a
+/// corrupt replacement never destroys the only recoverable copy. Directory
+/// replacement cannot be a single atomic rename on any supported platform, but
+/// staging keeps incomplete downloads and extractions invisible to resolution.
+fn commit_staged_install(staging: &Path, dir: &Path) -> FetchResult<()> {
+    if !dir.exists() {
+        return fs::rename(staging, dir).map_err(|e| io_error("failed to activate install", e));
+    }
+    let backup = dir.with_file_name(format!(
+        ".{}.backup-{}",
+        dir.file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("install"),
+        std::process::id()
+    ));
+    if backup.exists() {
+        fs::remove_dir_all(&backup).map_err(|e| io_error("failed to clean install backup", e))?;
+    }
+    fs::rename(dir, &backup).map_err(|e| io_error("failed to preserve existing install", e))?;
+    if let Err(err) = fs::rename(staging, dir) {
+        let _ = fs::rename(&backup, dir);
+        let _ = fs::remove_dir_all(staging);
+        return Err(io_error("failed to activate staged install", err));
+    }
+    let _ = fs::remove_dir_all(&backup);
+    Ok(())
+}
+
+pub fn install_present(paths: &OpenVmPaths, runtime: Runtime, version: &str) -> bool {
+    let dir = paths.install_dir(runtime.canonical(), version);
+    match runtime {
+        Runtime::Rust => rustup_installed(paths, version),
+        Runtime::Python if cfg!(windows) => dir.join("python.exe").is_file(),
+        Runtime::Node => executable_in_bin(&dir, "node").is_file(),
+        Runtime::Python => executable_in_bin(&dir, "python3").is_file(),
+        Runtime::Go => executable_in_bin(&dir, "go").is_file(),
+        Runtime::Java => executable_in_bin(&dir, "java").is_file(),
+        Runtime::Kotlin => executable_in_bin(&dir, "kotlinc").is_file(),
+        Runtime::Bun => executable_in_bin(&dir, "bun").is_file(),
+        Runtime::Deno => executable_in_bin(&dir, "deno").is_file(),
+        Runtime::Ruby => executable_in_bin(&dir, "ruby").is_file(),
+        Runtime::Swift => false,
+    }
+}
+
+fn self_update_target() -> FetchResult<&'static str> {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => Ok("aarch64-apple-darwin"),
+        ("macos", "x86_64") => Ok("x86_64-apple-darwin"),
+        ("linux", "aarch64") if cfg!(target_env = "musl") => Ok("aarch64-unknown-linux-musl"),
+        ("linux", "aarch64") => Ok("aarch64-unknown-linux-gnu"),
+        ("linux", "x86_64") if cfg!(target_env = "musl") => Ok("x86_64-unknown-linux-musl"),
+        ("linux", "x86_64") => Ok("x86_64-unknown-linux-gnu"),
+        ("windows", "aarch64") => Ok("aarch64-pc-windows-msvc"),
+        ("windows", "x86_64") => Ok("x86_64-pc-windows-msvc"),
+        (os, arch) => Err(error(format!(
+            "unsupported self-update target: {arch}-{os}"
+        ))),
+    }
+}
+
+/// Download a checksum-verified release CLI binary and retain the
+/// previous binary beside it as `<name>.backup` for manual rollback.
+pub fn self_update(tag: Option<&str>) -> FetchResult<PathBuf> {
+    if cfg!(windows) {
+        return Err(error(
+            "self-update is not supported on Windows yet; download the release binary manually",
+        ));
+    }
+    let target = self_update_target()?;
+    let asset = if target.ends_with("windows-msvc") {
+        format!("ovm-{target}.exe")
+    } else {
+        format!("ovm-{target}")
+    };
+    let release = tag.map_or_else(
+        || "latest/download".to_string(),
+        |tag| format!("download/{tag}"),
+    );
+    let base = format!("https://github.com/hieudoanm/open.version.manager/releases/{release}");
+    let checksums = download_string(&format!("{base}/SHA256SUMS"))?;
+    let checksum = parse_checksums(&checksums, &asset)
+        .ok_or_else(|| error(format!("release checksums do not contain {asset}")))?;
+    let url = format!("{base}/{asset}");
+    let cache = std::env::temp_dir().join("ovm-self-update");
+    let archive = cache.join(&asset);
+    if archive.exists() {
+        fs::remove_file(&archive).map_err(|e| io_error("failed to refresh update cache", e))?;
+    }
+    download_file_once(&url, &archive)?;
+    verify_download(&archive, &checksum)?;
+
+    let current = std::env::current_exe()
+        .and_then(|path| path.canonicalize())
+        .map_err(|e| io_error("failed to locate current ovm binary", e))?;
+    let staging = current.with_extension(format!("new-{}", std::process::id()));
+    let backup = current.with_extension("backup");
+    fs::copy(&archive, &staging).map_err(|e| io_error("failed to stage update", e))?;
+    make_executable(&staging)?;
+    if backup.exists() {
+        fs::remove_file(&backup).map_err(|e| io_error("failed to replace update backup", e))?;
+    }
+    fs::rename(&current, &backup).map_err(|e| io_error("failed to retain previous binary", e))?;
+    if let Err(err) = fs::rename(&staging, &current) {
+        let _ = fs::rename(&backup, &current);
+        return Err(io_error("failed to install updated binary", err));
+    }
+    let _ = fs::remove_file(&staging);
+    Ok(backup)
 }
 
 pub fn uninstall(paths: &OpenVmPaths, tool: &str, version: &str) -> FetchResult<()> {
@@ -234,10 +783,11 @@ pub fn uninstall(paths: &OpenVmPaths, tool: &str, version: &str) -> FetchResult<
     Ok(())
 }
 
-fn install_node(paths: &OpenVmPaths, version: &str) -> FetchResult<()> {
-    let os = host_os()?;
+fn install_node(paths: &OpenVmPaths, version: &str, dir: &Path) -> FetchResult<()> {
+    let os = node_os()?;
     let arch = host_arch()?;
-    let artifact = format!("node-v{version}-{os}-{arch}.tar.gz");
+    let extension = if cfg!(windows) { "zip" } else { "tar.gz" };
+    let artifact = format!("node-v{version}-{os}-{arch}.{extension}");
     let url = format!("https://nodejs.org/dist/v{version}/{artifact}");
     let checksums = download_string(&format!(
         "https://nodejs.org/dist/v{version}/SHASUMS256.txt"
@@ -246,77 +796,219 @@ fn install_node(paths: &OpenVmPaths, version: &str) -> FetchResult<()> {
         .ok_or_else(|| error(format!("no checksum found for {artifact}")))?;
     let archive = paths.cache_dir().join(&artifact);
     download_file_once(&url, &archive)?;
-    verify_sha256(&archive, &checksum)?;
-    extract_tar_gz(&archive, &paths.install_dir("node", version))?;
+    verify_download(&archive, &checksum)?;
+    if cfg!(windows) {
+        extract_zip(&archive, dir)?;
+        move_root_files_into_bin(dir)?;
+    } else {
+        extract_tar_gz(&archive, dir)?;
+    }
     require_file(
-        &paths.install_dir("node", version).join("bin").join("node"),
+        &executable_in_bin(dir, "node"),
         "Node.js install did not contain bin/node",
+    )?;
+    if !cfg!(windows) {
+        enable_corepack(dir);
+    }
+    write_provenance(
+        dir,
+        "node",
+        version,
+        vec![install_artifact(artifact, url, Some(checksum))],
     )
 }
 
-fn install_go(paths: &OpenVmPaths, version: &str) -> FetchResult<()> {
+fn enable_corepack(dir: &Path) {
+    let bin = dir.join("bin");
+    let corepack = bin.join("corepack");
+    if !corepack.is_file() {
+        eprintln!("ovm: warning: Node.js install does not bundle corepack; pnpm/yarn unavailable");
+        return;
+    }
+    let current_path = std::env::var("PATH").unwrap_or_default();
+    match Command::new(&corepack)
+        .arg("enable")
+        .arg("--install-directory")
+        .arg(&bin)
+        .env("PATH", format!("{}:{current_path}", bin.display()))
+        .status()
+    {
+        Ok(status) if status.success() => {}
+        Ok(_) => eprintln!(
+            "ovm: warning: corepack enable failed; pnpm/yarn will use the corepack fallback"
+        ),
+        Err(error) => eprintln!(
+            "ovm: warning: failed to run corepack enable: {error}; pnpm/yarn will use the corepack fallback"
+        ),
+    }
+}
+
+fn install_go(paths: &OpenVmPaths, version: &str, dir: &Path) -> FetchResult<()> {
     let os = host_os()?;
     let arch = host_arch()?;
-    let artifact = format!("go{version}.{os}-{arch}.tar.gz");
+    let extension = if cfg!(windows) { "zip" } else { "tar.gz" };
+    let artifact = format!("go{version}.{os}-{arch}.{extension}");
     let url = format!("https://go.dev/dl/{artifact}");
     let checksum = download_string(&format!("https://dl.google.com/go/{artifact}.sha256"))?;
     let archive = paths.cache_dir().join(&artifact);
     download_file_once(&url, &archive)?;
-    verify_sha256(&archive, &checksum)?;
-    extract_tar_gz(&archive, &paths.install_dir("go", version))?;
+    verify_download(&archive, &checksum)?;
+    if cfg!(windows) {
+        extract_zip(&archive, dir)?;
+    } else {
+        extract_tar_gz(&archive, dir)?;
+    }
     require_file(
-        &paths.install_dir("go", version).join("bin").join("go"),
+        &executable_in_bin(dir, "go"),
         "Go install did not contain bin/go",
+    )?;
+    write_provenance(
+        dir,
+        "go",
+        version,
+        vec![install_artifact(
+            artifact,
+            url,
+            Some(checksum.trim().to_string()),
+        )],
     )
 }
 
-fn install_python(paths: &OpenVmPaths, version: &str) -> FetchResult<()> {
+fn install_python(paths: &OpenVmPaths, version: &str, dir: &Path) -> FetchResult<()> {
     let asset = python_asset(version)?;
     let archive = paths.cache_dir().join(&asset.name);
     download_file_once(&asset.browser_download_url, &archive)?;
-    if let Some(digest) = asset.digest.as_deref()
-        && let Some(hex_digest) = digest.strip_prefix("sha256:")
-    {
-        verify_sha256(&archive, hex_digest)?;
+    let checksum = asset
+        .digest
+        .as_deref()
+        .and_then(|digest| digest.strip_prefix("sha256:"))
+        .map(ToOwned::to_owned);
+    if let Some(hex_digest) = checksum.as_deref() {
+        verify_download(&archive, hex_digest)?;
     }
-    extract_tar_gz(&archive, &paths.install_dir("python", version))?;
-    require_file(
-        &paths
-            .install_dir("python", version)
-            .join("bin")
-            .join("python3"),
-        "Python install did not contain bin/python3",
+    extract_tar_gz(&archive, dir)?;
+    if cfg!(windows) {
+        require_file(
+            &dir.join("python.exe"),
+            "Python install did not contain python.exe",
+        )?;
+    } else {
+        require_file(
+            &executable_in_bin(dir, "python3"),
+            "Python install did not contain bin/python3",
+        )?;
+    }
+    write_provenance(
+        dir,
+        "python",
+        version,
+        vec![install_artifact(
+            asset.name,
+            asset.browser_download_url,
+            checksum,
+        )],
     )
 }
 
-fn install_rust(paths: &OpenVmPaths, version: &str) -> FetchResult<()> {
+fn install_rust(paths: &OpenVmPaths, version: &str, dir: &Path) -> FetchResult<()> {
+    if offline_enabled() && !rustup_installed(paths, version) {
+        return Err(error(
+            "offline Rust installation is unsupported because rustup performs its own downloads",
+        ));
+    }
     ensure_rustup(paths, Some(version))?;
-    let status = Command::new(rustup_bin(paths))
+    let mut command = Command::new(rustup_bin(paths));
+    command
         .args(["toolchain", "install", version, "--profile", "minimal"])
         .env("RUSTUP_HOME", rustup_home(paths))
-        .env("CARGO_HOME", cargo_home(paths))
-        .status()
-        .map_err(|e| io_error("failed to run rustup toolchain install", e))?;
+        .env("CARGO_HOME", cargo_home(paths));
+    progress(format!("installing Rust toolchain {version} with rustup"));
+    let status = cancellable_status(&mut command, "rustup toolchain install")?;
     if !status.success() {
         return Err(error(format!(
             "rustup failed to install Rust toolchain {version}"
         )));
     }
-    fs::create_dir_all(paths.install_dir("rust", version))
-        .map_err(|e| io_error("failed to record Rust install", e))
+    let mut component_command = Command::new(rustup_bin(paths));
+    component_command.args(["component", "add", "rustfmt", "clippy"]);
+    for extra in std::env::var("OVM_RUST_COMPONENTS")
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|component| !component.is_empty())
+    {
+        component_command.arg(extra);
+    }
+    component_command
+        .args(["--toolchain", version])
+        .env("RUSTUP_HOME", rustup_home(paths))
+        .env("CARGO_HOME", cargo_home(paths));
+    let components = cancellable_status(&mut component_command, "rustup component install");
+    match components {
+        Ok(status) if status.success() => {}
+        Ok(_) => eprintln!(
+            "ovm: warning: failed to install rustfmt/clippy for Rust {version}; run `ovm component add rustfmt clippy --toolchain {version}`"
+        ),
+        Err(err) => {
+            eprintln!("ovm: warning: failed to install rustfmt/clippy for Rust {version}: {err}")
+        }
+    }
+    fs::create_dir_all(dir).map_err(|e| io_error("failed to record Rust install", e))?;
+    write_provenance(dir, "rust", version, Vec::new())
 }
 
-fn ensure_rustup(paths: &OpenVmPaths, default_toolchain: Option<&str>) -> FetchResult<()> {
+pub fn rustup_component_command(
+    paths: &OpenVmPaths,
+    toolchain: &str,
+    args: &[&str],
+) -> FetchResult<std::process::ExitStatus> {
+    ensure_rustup(paths, None)?;
+    let mut command = Command::new(rustup_bin(paths));
+    command
+        .arg("component")
+        .args(args)
+        .arg("--toolchain")
+        .arg(toolchain)
+        .env("RUSTUP_HOME", rustup_home(paths))
+        .env("CARGO_HOME", cargo_home(paths));
+    command
+        .status()
+        .map_err(|e| io_error("failed to run rustup component", e))
+}
+
+pub fn rustup_installed(paths: &OpenVmPaths, toolchain: &str) -> bool {
+    rustup_bin(paths).is_file()
+        && rustup_home(paths)
+            .join("toolchains")
+            .read_dir()
+            .map(|entries| {
+                entries.flatten().any(|entry| {
+                    entry
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with(&format!("{toolchain}-"))
+                        || entry.file_name().to_string_lossy() == toolchain
+                })
+            })
+            .unwrap_or(false)
+}
+
+pub fn ensure_rustup(paths: &OpenVmPaths, default_toolchain: Option<&str>) -> FetchResult<()> {
     if rustup_bin(paths).is_file() {
         return Ok(());
     }
     let triple = rustup_target_triple()?;
-    let installer = paths.root.join("tooling").join("rustup-init");
+    let installer_name = if cfg!(windows) {
+        "rustup-init.exe"
+    } else {
+        "rustup-init"
+    };
+    let installer = paths.root.join("tooling").join(installer_name);
     if let Some(parent) = installer.parent() {
         fs::create_dir_all(parent).map_err(|e| io_error("failed to create tooling dir", e))?;
     }
     download_file_once(
-        &format!("https://static.rust-lang.org/rustup/dist/{triple}/rustup-init"),
+        &format!("https://static.rust-lang.org/rustup/dist/{triple}/{installer_name}"),
         &installer,
     )?;
     make_executable(&installer)?;
@@ -328,35 +1020,26 @@ fn ensure_rustup(paths: &OpenVmPaths, default_toolchain: Option<&str>) -> FetchR
     if let Some(toolchain) = default_toolchain {
         command.args(["--default-toolchain", toolchain]);
     }
-    let status = command
-        .status()
-        .map_err(|e| io_error("failed to run rustup-init", e))?;
+    progress("bootstrapping OVM-local rustup".to_string());
+    let status = cancellable_status(&mut command, "rustup-init")?;
     if !status.success() {
         return Err(error("rustup-init failed"));
     }
     Ok(())
 }
 
-fn install_java(paths: &OpenVmPaths, version: &str) -> FetchResult<()> {
+fn install_java(paths: &OpenVmPaths, version: &str, dir: &Path) -> FetchResult<()> {
     let os = adoptium_os()?;
     let arch = adoptium_arch()?;
-    let feature = java_feature(version);
-    let url = format!(
-        "https://api.adoptium.net/v3/assets/latest/{feature}/hotspot?architecture={arch}&heap_size=normal&image_type=jdk&jvm_impl=hotspot&os={os}&vendor=eclipse"
-    );
-    let body = download_string(&url)?;
-    let releases: Vec<AdoptiumRelease> = serde_json::from_str(&body)
-        .map_err(|e| error(format!("invalid Adoptium response: {e}")))?;
-    let package = releases
-        .iter()
-        .find_map(|release| release.binary.package.as_ref())
-        .filter(|package| package.name.ends_with(".tar.gz"))
-        .ok_or_else(|| error(format!("no Adoptium JDK archive for Java {version}")))?;
+    let package = adoptium_package(version, os, arch)?;
     let archive = paths.cache_dir().join(&package.name);
     download_file_once(&package.link, &archive)?;
-    verify_sha256(&archive, &package.checksum)?;
-    let dir = paths.install_dir("java", version);
-    extract_tar_gz(&archive, &dir)?;
+    verify_download(&archive, &package.checksum)?;
+    if cfg!(windows) {
+        extract_zip(&archive, dir)?;
+    } else {
+        extract_tar_gz(&archive, dir)?;
+    }
     let home = dir.join("Contents").join("Home");
     if home.is_dir() {
         for entry in fs::read_dir(&home).map_err(|e| io_error("failed to read JDK bundle", e))? {
@@ -368,28 +1051,147 @@ fn install_java(paths: &OpenVmPaths, version: &str) -> FetchResult<()> {
             .map_err(|e| io_error("failed to remove JDK bundle", e))?;
     }
     require_file(
-        &dir.join("bin").join("java"),
+        &executable_in_bin(dir, "java"),
         "Java install did not contain bin/java",
+    )?;
+    write_provenance(
+        dir,
+        "java",
+        version,
+        vec![install_artifact(
+            package.name.clone(),
+            package.link.clone(),
+            Some(package.checksum.clone()),
+        )],
     )
 }
 
-fn install_kotlin(paths: &OpenVmPaths, version: &str) -> FetchResult<()> {
+fn install_kotlin(paths: &OpenVmPaths, version: &str, dir: &Path) -> FetchResult<()> {
     let asset = kotlin_asset(version)?;
     let archive = paths.cache_dir().join(&asset.name);
     download_file_once(&asset.browser_download_url, &archive)?;
-    if let Some(digest) = asset.digest.as_deref()
-        && let Some(hex_digest) = digest.strip_prefix("sha256:")
-    {
-        verify_sha256(&archive, hex_digest)?;
+    let checksum = asset
+        .digest
+        .as_deref()
+        .and_then(|digest| digest.strip_prefix("sha256:"))
+        .map(ToOwned::to_owned);
+    if let Some(hex_digest) = checksum.as_deref() {
+        verify_download(&archive, hex_digest)?;
     }
-    extract_zip(&archive, &paths.install_dir("kotlin", version))?;
+    extract_zip(&archive, dir)?;
     require_file(
-        &paths
-            .install_dir("kotlin", version)
-            .join("bin")
-            .join("kotlinc"),
+        &executable_in_bin(dir, "kotlinc"),
         "Kotlin install did not contain bin/kotlinc",
+    )?;
+    write_provenance(
+        dir,
+        "kotlin",
+        version,
+        vec![install_artifact(
+            asset.name,
+            asset.browser_download_url,
+            checksum,
+        )],
     )
+}
+
+fn adoptium_package(version: &str, os: &str, arch: &str) -> FetchResult<AdoptiumPackage> {
+    let (version, image_type) = match version.split_once('+') {
+        Some((core, "jre")) => (core, "jre"),
+        Some((core, "jdk")) => (core, "jdk"),
+        Some((_, variant)) => {
+            return Err(error(format!(
+                "unsupported Java image variant `{variant}`; use +jdk or +jre"
+            )));
+        }
+        None => (version, "jdk"),
+    };
+    let feature = java_feature(version)
+        .parse::<u32>()
+        .map_err(|_| error(format!("invalid Java feature version `{version}`")))?;
+    let extension = if cfg!(windows) { ".zip" } else { ".tar.gz" };
+    if java_exact_parts(version).is_none() {
+        let url = format!(
+            "https://api.adoptium.net/v3/assets/latest/{feature}/hotspot?architecture={arch}&heap_size=normal&image_type={image_type}&jvm_impl=hotspot&os={os}&vendor=eclipse"
+        );
+        let body = download_string(&url)?;
+        let releases: Vec<AdoptiumRelease> = serde_json::from_str(&body)
+            .map_err(|e| error(format!("invalid Adoptium response: {e}")))?;
+        return releases
+            .iter()
+            .find_map(|release| release.binary.package.clone())
+            .filter(|package| package.name.ends_with(extension))
+            .ok_or_else(|| {
+                error(format!(
+                    "no Adoptium JDK archive for Java feature {feature} on {os}/{arch}"
+                ))
+            });
+    }
+
+    let next_feature = feature + 1;
+    let range = format!("%5B{feature}%2C{next_feature}%29");
+    let url = format!(
+        "https://api.adoptium.net/v3/assets/version/{range}?architecture={arch}&heap_size=normal&image_type={image_type}&jvm_impl=hotspot&os={os}&vendor=eclipse&release_type=ga&page_size=100&sort_method=DATE&sort_order=DESC"
+    );
+    let body = download_string(&url)?;
+    let releases: Vec<AdoptiumVersionedRelease> = serde_json::from_str(&body)
+        .map_err(|e| error(format!("invalid Adoptium version response: {e}")))?;
+    releases
+        .iter()
+        .filter(|release| adoptium_version_matches(&release.version_data, version))
+        .flat_map(|release| release.binaries.iter())
+        .find_map(|binary| binary.package.clone())
+        .filter(|package| package.name.ends_with(extension))
+        .ok_or_else(|| {
+            error(format!(
+                "no exact Adoptium JDK archive for Java {version} on {os}/{arch}"
+            ))
+        })
+}
+
+fn java_exact_parts(version: &str) -> Option<Vec<u64>> {
+    let parts = dotted_version_parts(version);
+    (parts.len() >= 3).then_some(parts)
+}
+
+fn dotted_version_parts(version: &str) -> Vec<u64> {
+    version
+        .split(['+', '-'])
+        .next()
+        .unwrap_or(version)
+        .split('.')
+        .map(|part| part.parse::<u64>())
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap_or_default()
+}
+
+fn adoptium_version_matches(version_data: &AdoptiumVersionData, requested: &str) -> bool {
+    let Some(requested) = java_exact_parts(requested) else {
+        return false;
+    };
+    let openjdk = openjdk_version_parts(&version_data.openjdk_version);
+    if !openjdk.is_empty() {
+        return openjdk == requested;
+    }
+    dotted_version_parts(&version_data.semver) == requested
+}
+
+fn openjdk_version_parts(version: &str) -> Vec<u64> {
+    let core = version.split(['+', '-']).next().unwrap_or(version);
+    if let Some((major, update)) = core.split_once('u') {
+        return match (major.parse::<u64>(), update.parse::<u64>()) {
+            (Ok(major), Ok(update)) => vec![major, 0, update],
+            _ => Vec::new(),
+        };
+    }
+    // Java 8 versions are also published as `1.8.0_412`; normalize both the
+    // underscore update separator and the leading `1.` so they compare equal
+    // to a user-facing `8.0.412` request.
+    let mut parts = dotted_version_parts(&core.replace('_', "."));
+    if parts.len() >= 3 && parts[0] == 1 && parts[1] == 8 {
+        parts.remove(0);
+    }
+    parts
 }
 
 #[derive(Deserialize)]
@@ -404,6 +1206,21 @@ struct AdoptiumBinary {
 }
 
 #[derive(Deserialize)]
+struct AdoptiumVersionedRelease {
+    version_data: AdoptiumVersionData,
+    #[serde(default)]
+    binaries: Vec<AdoptiumBinary>,
+}
+
+#[derive(Deserialize)]
+struct AdoptiumVersionData {
+    #[serde(default)]
+    openjdk_version: String,
+    #[serde(default)]
+    semver: String,
+}
+
+#[derive(Clone, Deserialize)]
 struct AdoptiumPackage {
     name: String,
     link: String,
@@ -417,7 +1234,9 @@ fn java_feature(version: &str) -> &str {
 fn adoptium_os() -> FetchResult<&'static str> {
     match std::env::consts::OS {
         "macos" => Ok("mac"),
+        "linux" if cfg!(target_env = "musl") => Ok("alpine-linux"),
         "linux" => Ok("linux"),
+        "windows" => Ok("windows"),
         other => Err(error(format!("unsupported operating system: {other}"))),
     }
 }
@@ -431,18 +1250,42 @@ fn adoptium_arch() -> FetchResult<&'static str> {
 }
 
 fn java_versions() -> FetchResult<Vec<String>> {
-    let body = download_string("https://api.adoptium.net/v3/info/available_releases")?;
     #[derive(Deserialize)]
-    struct AvailableReleases {
-        available_releases: Vec<u32>,
+    struct ReleaseVersions {
+        #[serde(default)]
+        versions: Vec<AdoptiumVersionData>,
     }
-    let index: AvailableReleases = serde_json::from_str(&body)
-        .map_err(|e| error(format!("invalid Adoptium release index: {e}")))?;
-    Ok(index
-        .available_releases
-        .into_iter()
-        .map(|v| v.to_string())
-        .collect())
+    let mut versions = Vec::new();
+    for page in 0..3 {
+        let body = download_string(&format!(
+            "https://api.adoptium.net/v3/info/release_versions?release_type=ga&page_size=100&page={page}"
+        ))?;
+        let index: ReleaseVersions = serde_json::from_str(&body)
+            .map_err(|e| error(format!("invalid Adoptium version index: {e}")))?;
+        if index.versions.is_empty() {
+            break;
+        }
+        versions.extend(
+            index
+                .versions
+                .iter()
+                .filter_map(|version| normalize_openjdk_version(&version.openjdk_version)),
+        );
+    }
+    versions.sort_by(|a, b| compare_versions(b, a));
+    versions.dedup();
+    Ok(versions)
+}
+
+fn normalize_openjdk_version(version: &str) -> Option<String> {
+    let core = version.split(['+', '-']).next().unwrap_or(version);
+    if let Some(update) = core.strip_prefix("1.8.0_") {
+        return update
+            .parse::<u64>()
+            .ok()
+            .map(|update| format!("8.0.{update}"));
+    }
+    (!dotted_version_parts(core).is_empty()).then(|| core.to_string())
 }
 
 fn kotlin_versions() -> FetchResult<Vec<String>> {
@@ -495,7 +1338,7 @@ fn kotlin_asset(version: &str) -> FetchResult<GithubAsset> {
     )))
 }
 
-fn install_bun(paths: &OpenVmPaths, version: &str) -> FetchResult<()> {
+fn install_bun(paths: &OpenVmPaths, version: &str, dir: &Path) -> FetchResult<()> {
     let release = bun_release(version)?;
     let target = bun_target()?;
     let asset = [target.as_str(), &format!("{target}-baseline")]
@@ -509,29 +1352,40 @@ fn install_bun(paths: &OpenVmPaths, version: &str) -> FetchResult<()> {
         .ok_or_else(|| error(format!("no Bun archive for {target}")))?;
     let archive = paths.cache_dir().join(&asset.name);
     download_file_once(&asset.browser_download_url, &archive)?;
+    let mut checksum = None;
     if let Some(shasums) = release
         .assets
         .iter()
         .find(|asset| asset.name == "SHASUMS256.txt")
     {
         let contents = download_string(&shasums.browser_download_url)?;
-        if let Some(checksum) = parse_checksums(&contents, &asset.name) {
-            verify_sha256(&archive, &checksum)?;
+        if let Some(found) = parse_checksums(&contents, &asset.name) {
+            verify_download(&archive, &found)?;
+            checksum = Some(found);
         }
     }
-    let dir = paths.install_dir("bun", version);
-    extract_zip(&archive, &dir)?;
-    move_root_files_into_bin(&dir)?;
-    link_bunx(&dir)?;
+    extract_zip(&archive, dir)?;
+    move_root_files_into_bin(dir)?;
+    link_bunx(dir)?;
     require_file(
-        &dir.join("bin").join("bun"),
+        &executable_in_bin(dir, "bun"),
         "Bun install did not contain bin/bun",
+    )?;
+    write_provenance(
+        dir,
+        "bun",
+        version,
+        vec![install_artifact(
+            asset.name.clone(),
+            asset.browser_download_url.clone(),
+            checksum,
+        )],
     )
 }
 
-fn install_deno(paths: &OpenVmPaths, version: &str) -> FetchResult<()> {
+fn install_deno(paths: &OpenVmPaths, version: &str, dir: &Path) -> FetchResult<()> {
     let release = deno_release(version)?;
-    let target = python_target_triple()?;
+    let target = deno_target_triple()?;
     let asset = release
         .assets
         .iter()
@@ -542,17 +1396,36 @@ fn install_deno(paths: &OpenVmPaths, version: &str) -> FetchResult<()> {
     let sums = download_string(&format!("{}.sha256sum", asset.browser_download_url))?;
     let checksum = parse_checksums(&sums, &asset.name)
         .ok_or_else(|| error(format!("no checksum found for {}", asset.name)))?;
-    verify_sha256(&archive, &checksum)?;
-    let dir = paths.install_dir("deno", version);
-    extract_zip(&archive, &dir)?;
-    move_root_files_into_bin(&dir)?;
+    verify_download(&archive, &checksum)?;
+    extract_zip(&archive, dir)?;
+    move_root_files_into_bin(dir)?;
     require_file(
-        &dir.join("bin").join("deno"),
+        &executable_in_bin(dir, "deno"),
         "Deno install did not contain bin/deno",
+    )?;
+    write_provenance(
+        dir,
+        "deno",
+        version,
+        vec![install_artifact(
+            asset.name.clone(),
+            asset.browser_download_url.clone(),
+            Some(checksum),
+        )],
     )
 }
 
-fn install_ruby(paths: &OpenVmPaths, version: &str) -> FetchResult<()> {
+fn install_ruby(paths: &OpenVmPaths, version: &str, dir: &Path) -> FetchResult<()> {
+    if cfg!(windows) {
+        return Err(error(
+            "Ruby source installation is not supported on Windows yet because ruby-build requires a Unix-like build environment",
+        ));
+    }
+    if offline_enabled() {
+        return Err(error(
+            "offline Ruby installation is unsupported because ruby-build downloads and compiles source archives",
+        ));
+    }
     let ref_name = ruby_build_ref()?;
     let tooling = paths.root.join("tooling").join("ruby-build");
     let script = tooling.join("bin").join("ruby-build");
@@ -580,19 +1453,41 @@ fn install_ruby(paths: &OpenVmPaths, version: &str) -> FetchResult<()> {
             &definition,
         )?;
     }
-    let status = Command::new("bash")
+    let mut command = Command::new("bash");
+    command
         .arg(&script)
         .arg(version)
-        .arg(paths.install_dir("ruby", version))
-        .env("RUBY_BUILD_DEFINITIONS", &definitions)
-        .status()
-        .map_err(|e| io_error("failed to run ruby-build", e))?;
+        .arg(dir)
+        .env("RUBY_BUILD_DEFINITIONS", &definitions);
+    progress(format!("compiling Ruby {version} with ruby-build"));
+    let status = cancellable_status(&mut command, "ruby-build")?;
     if !status.success() {
         return Err(error(format!("ruby-build failed for Ruby {version}")));
     }
     require_file(
-        &paths.install_dir("ruby", version).join("bin").join("ruby"),
+        &executable_in_bin(dir, "ruby"),
         "Ruby install did not contain bin/ruby",
+    )?;
+    write_provenance(
+        dir,
+        "ruby",
+        version,
+        vec![
+            install_artifact(
+                "ruby-build".to_string(),
+                format!(
+                    "https://raw.githubusercontent.com/rbenv/ruby-build/{ref_name}/bin/ruby-build"
+                ),
+                None,
+            ),
+            install_artifact(
+                format!("ruby-build-{version}"),
+                format!(
+                    "https://raw.githubusercontent.com/rbenv/ruby-build/{ref_name}/share/ruby-build/{version}"
+                ),
+                None,
+            ),
+        ],
     )
 }
 
@@ -605,7 +1500,7 @@ fn move_root_files_into_bin(dir: &Path) -> FetchResult<()> {
     for entry in fs::read_dir(dir).map_err(|e| io_error("failed to read install dir", e))? {
         let entry = entry.map_err(|e| io_error("failed to read install dir", e))?;
         let path = entry.path();
-        if path.is_file() {
+        if path != bin {
             fs::rename(&path, bin.join(entry.file_name()))
                 .map_err(|e| io_error("failed to move install binary", e))?;
         }
@@ -630,7 +1525,12 @@ fn link_bunx(dir: &Path) -> FetchResult<()> {
 }
 
 fn bun_target() -> FetchResult<String> {
-    Ok(format!("{}-{}", host_os()?, bun_arch()?))
+    let base = format!("{}-{}", host_os()?, bun_arch()?);
+    if std::env::consts::OS == "linux" && cfg!(target_env = "musl") {
+        Ok(format!("{base}-musl"))
+    } else {
+        Ok(base)
+    }
 }
 
 fn bun_arch() -> FetchResult<&'static str> {
@@ -768,18 +1668,32 @@ pub fn executable_path(
     let canonical = Runtime::from_tool(tool)
         .map(|runtime| runtime.canonical().to_string())
         .unwrap_or_else(|| tool.to_string());
-    let mut path = paths
-        .install_dir(&canonical, version)
-        .join("bin")
-        .join(executable);
-    if Runtime::from_tool(tool) == Some(Runtime::Python)
+    let install_dir = paths.install_dir(&canonical, version);
+    let mut path = platform_executable_path(&install_dir.join("bin"), executable);
+    if Runtime::from_tool(tool) == Some(Runtime::Python) && cfg!(windows) {
+        path = if matches!(executable, "python" | "python3") {
+            install_dir.join("python.exe")
+        } else if matches!(executable, "pip" | "pip3") {
+            install_dir
+                .join("Scripts")
+                .join(executable_name(executable))
+        } else {
+            install_dir.join(executable_name(executable))
+        };
+    } else if Runtime::from_tool(tool) == Some(Runtime::Python)
         && executable == "python"
         && !path.is_file()
     {
-        path = paths
-            .install_dir(&canonical, version)
-            .join("bin")
-            .join("python3");
+        path = install_dir.join("bin").join("python3");
+    }
+    if Runtime::from_tool(tool) == Some(Runtime::Node)
+        && matches!(executable, "pnpm" | "yarn")
+        && !path.is_file()
+    {
+        path = platform_executable_path(
+            &paths.install_dir(&canonical, version).join("bin"),
+            "corepack",
+        );
     }
     if path.is_file() {
         Ok(path)
@@ -809,6 +1723,22 @@ pub fn run_executable(
             .env("CARGO_HOME", cargo_home(paths))
             .status()
             .map_err(|e| io_error("failed to run rustup run", e));
+    }
+    if Runtime::from_tool(tool) == Some(Runtime::Node) && matches!(executable, "pnpm" | "yarn") {
+        let canonical = Runtime::Node.canonical();
+        let direct = platform_executable_path(
+            &paths.install_dir(canonical, version).join("bin"),
+            executable,
+        );
+        if !direct.is_file() {
+            let corepack = executable_path(paths, tool, version, "corepack")?;
+            let mut package_manager_args = vec![executable.to_string()];
+            package_manager_args.extend(args.iter().cloned());
+            return command_with_install_path(paths, tool, version, &corepack)
+                .args(package_manager_args)
+                .status()
+                .map_err(|e| io_error("failed to launch corepack package manager", e));
+        }
     }
     if Runtime::from_tool(tool) == Some(Runtime::Python) {
         if matches!(executable, "pip" | "pip3") {
@@ -861,7 +1791,17 @@ pub fn ensure_shims(paths: &OpenVmPaths, executables: &[String]) -> FetchResult<
         }
         #[cfg(not(unix))]
         {
-            fs::copy(&current, &shim).map_err(|e| io_error("failed to create shim", e))?;
+            let shim = if cfg!(windows) {
+                paths.shims_dir().join(format!("{executable}.exe"))
+            } else {
+                shim
+            };
+            if shim.exists() {
+                fs::remove_file(&shim).map_err(|e| io_error("failed to replace shim", e))?;
+            }
+            if fs::hard_link(&current, &shim).is_err() {
+                fs::copy(&current, &shim).map_err(|e| io_error("failed to create shim", e))?;
+            }
         }
     }
     Ok(())
@@ -873,20 +1813,58 @@ fn command_with_install_path(
     version: &str,
     binary: &Path,
 ) -> Command {
-    let mut command = Command::new(binary);
+    let mut command = if cfg!(windows)
+        && binary
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| {
+                matches!(extension.to_ascii_lowercase().as_str(), "cmd" | "bat")
+            }) {
+        let mut command = Command::new("cmd");
+        command.arg("/c").arg(binary);
+        command
+    } else {
+        Command::new(binary)
+    };
     let canonical = Runtime::from_tool(tool)
         .map(|runtime| runtime.canonical().to_string())
         .unwrap_or_else(|| tool.to_string());
     let install_bin = paths.install_dir(&canonical, version).join("bin");
     let current_path = std::env::var("PATH").unwrap_or_default();
+    let separator = if cfg!(windows) { ";" } else { ":" };
+    let path_prefix = if Runtime::from_tool(tool) == Some(Runtime::Python) && cfg!(windows) {
+        format!(
+            "{}{}{}{}{}",
+            paths.install_dir(&canonical, version).display(),
+            separator,
+            paths
+                .install_dir(&canonical, version)
+                .join("Scripts")
+                .display(),
+            separator,
+            install_bin.display()
+        )
+    } else {
+        install_bin.display().to_string()
+    };
     command.env(
         "PATH",
         format!(
-            "{}:{}:{current_path}",
-            install_bin.display(),
-            paths.shims_dir().display()
+            "{}{}{}{}{current_path}",
+            path_prefix,
+            separator,
+            paths.shims_dir().display(),
+            separator,
         ),
     );
+    if Runtime::from_tool(tool) == Some(Runtime::Node) {
+        if std::env::var_os("COREPACK_HOME").is_none() {
+            command.env("COREPACK_HOME", paths.cache_dir().join("corepack"));
+        }
+        if std::env::var_os("COREPACK_ENABLE_DOWNLOAD_PROMPT").is_none() {
+            command.env("COREPACK_ENABLE_DOWNLOAD_PROMPT", "0");
+        }
+    }
     command
 }
 
@@ -899,33 +1877,171 @@ fn cargo_home(paths: &OpenVmPaths) -> PathBuf {
 }
 
 fn rustup_bin(paths: &OpenVmPaths) -> PathBuf {
-    cargo_home(paths).join("bin").join("rustup")
+    cargo_home(paths)
+        .join("bin")
+        .join(executable_name("rustup"))
+}
+
+fn offline_enabled() -> bool {
+    std::env::var("OVM_OFFLINE")
+        .map(|value| matches!(value.as_str(), "1" | "true" | "yes" | "on"))
+        .unwrap_or(false)
+}
+
+fn mirrored_url(url: &str) -> String {
+    let Ok(mirror) = std::env::var("OVM_MIRROR") else {
+        return url.to_string();
+    };
+    let mirror = mirror.trim().trim_end_matches('/');
+    if mirror.is_empty() {
+        return url.to_string();
+    }
+    for scheme in ["https://", "http://"] {
+        if let Some(rest) = url.strip_prefix(scheme) {
+            let path = rest.find('/').map(|index| &rest[index..]).unwrap_or("/");
+            return format!("{mirror}{path}");
+        }
+    }
+    url.to_string()
 }
 
 fn download_file_once(url: &str, destination: &Path) -> FetchResult<()> {
     if destination.exists() {
         return Ok(());
     }
+    if offline_enabled() {
+        return Err(error(format!(
+            "offline mode forbids downloading {}; cache artifact {} first",
+            url,
+            destination.display()
+        )));
+    }
+    let effective_url = mirrored_url(url);
+    progress(format!(
+        "downloading {} from {effective_url}",
+        destination
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "archive".to_string())
+    ));
     if let Some(parent) = destination.parent() {
         fs::create_dir_all(parent).map_err(|e| io_error("failed to create cache dir", e))?;
     }
     let temporary = destination.with_extension("download");
     let _ = fs::remove_file(&temporary);
-    let status = Command::new("curl")
+    let mut command = Command::new("curl");
+    command
         .args(["-fL", "--retry", "3", "--connect-timeout", "20", "-o"])
         .arg(&temporary)
-        .arg(url)
-        .status()
-        .map_err(|e| io_error("failed to start curl", e))?;
+        .arg(&effective_url);
+    let file_name = destination
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "archive".to_string());
+    let status = match download_with_progress(&mut command, &temporary, &file_name) {
+        Ok(status) => status,
+        Err(err) => {
+            let _ = fs::remove_file(&temporary);
+            return Err(err);
+        }
+    };
     if !status.success() {
         let _ = fs::remove_file(&temporary);
-        return Err(error(format!("download failed for {url}")));
+        return Err(error(format!("download failed for {effective_url}")));
     }
-    fs::rename(&temporary, destination).map_err(|e| io_error("failed to store download", e))
+    fs::rename(&temporary, destination).map_err(|e| io_error("failed to store download", e))?;
+    progress(format!(
+        "downloaded {}",
+        destination
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "archive".to_string())
+    ));
+    Ok(())
+}
+
+fn metadata_cache_path(url: &str) -> PathBuf {
+    let mut hasher = Sha256::new();
+    hasher.update(url.as_bytes());
+    let key = hex::encode(hasher.finalize());
+    OpenVmPaths::discover()
+        .cache_dir()
+        .join("metadata")
+        .join(format!("{key}.txt"))
+}
+
+fn cache_metadata(path: &Path, body: &str) {
+    static CACHE_WRITE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    if let Some(parent) = path.parent()
+        && fs::create_dir_all(parent).is_ok()
+    {
+        let sequence = CACHE_WRITE.fetch_add(1, Ordering::Relaxed);
+        let temporary = path.with_extension(format!("download-{}-{sequence}", std::process::id()));
+        if fs::write(&temporary, body).is_ok() {
+            let _ = fs::rename(&temporary, path);
+        } else {
+            let _ = fs::remove_file(&temporary);
+        }
+    }
+}
+
+fn cancellable_output(command: &mut Command, context: &str) -> FetchResult<std::process::Output> {
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| io_error(&format!("failed to start {context}"), e))?;
+    let mut stdout_pipe = child.stdout.take();
+    let mut stderr_pipe = child.stderr.take();
+    let stdout_reader = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(pipe) = stdout_pipe.as_mut() {
+            let _ = pipe.read_to_end(&mut bytes);
+        }
+        bytes
+    });
+    let stderr_reader = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(pipe) = stderr_pipe.as_mut() {
+            let _ = pipe.read_to_end(&mut bytes);
+        }
+        bytes
+    });
+    let status = loop {
+        if cancellation_requested() {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = stdout_reader.join();
+            let _ = stderr_reader.join();
+            return Err(error(format!("{context} cancelled")));
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
+            Err(err) => return Err(io_error(&format!("failed to wait for {context}"), err)),
+        }
+    };
+    let stdout = stdout_reader.join().unwrap_or_default();
+    let stderr = stderr_reader.join().unwrap_or_default();
+    Ok(std::process::Output {
+        status,
+        stdout,
+        stderr,
+    })
 }
 
 fn download_string(url: &str) -> FetchResult<String> {
-    let output = Command::new("curl")
+    let effective_url = mirrored_url(url);
+    let cache_path = metadata_cache_path(&effective_url);
+    if offline_enabled() {
+        return fs::read_to_string(&cache_path).map_err(|_| {
+            error(format!(
+                "offline mode forbids downloading remote metadata {effective_url}; warm the metadata cache first"
+            ))
+        });
+    }
+    let mut command = Command::new("curl");
+    command
         .args([
             "-fsSL",
             "--retry",
@@ -935,39 +2051,51 @@ fn download_string(url: &str) -> FetchResult<String> {
             "-A",
             "ovm",
         ])
-        .arg(url)
-        .output()
-        .map_err(|e| io_error("failed to start curl", e))?;
+        .arg(&effective_url);
+    let output = cancellable_output(&mut command, "metadata download")?;
     if !output.status.success() {
         return Err(error(format!(
-            "download failed for {url}: {}",
+            "download failed for {effective_url}: {}",
             String::from_utf8_lossy(&output.stderr)
         )));
     }
-    String::from_utf8(output.stdout).map_err(|e| error(format!("invalid UTF-8 response: {e}")))
+    let body = String::from_utf8(output.stdout)
+        .map_err(|e| error(format!("invalid UTF-8 response: {e}")))?;
+    cache_metadata(&cache_path, &body);
+    Ok(body)
 }
 
 fn extract_tar_gz(archive: &Path, destination: &Path) -> FetchResult<()> {
+    progress(format!("extracting {}", archive.display()));
     if destination.exists() {
         fs::remove_dir_all(destination).map_err(|e| io_error("failed to replace install", e))?;
     }
     fs::create_dir_all(destination).map_err(|e| io_error("failed to create install dir", e))?;
-    let status = Command::new("tar")
+    let mut command = Command::new("tar");
+    command
         .arg("-xzf")
         .arg(archive)
         .arg("-C")
         .arg(destination)
-        .args(["--strip-components", "1"])
-        .status()
-        .map_err(|e| io_error("failed to start tar", e))?;
+        .args(["--strip-components", "1"]);
+    let status = match cancellable_status(&mut command, "archive extraction") {
+        Ok(status) => status,
+        Err(err) => {
+            let _ = fs::remove_dir_all(destination);
+            return Err(err);
+        }
+    };
     if !status.success() {
         let _ = fs::remove_dir_all(destination);
         return Err(error(format!("failed to extract {}", archive.display())));
     }
+    progress(format!("extracted {}", archive.display()));
     Ok(())
 }
 
 fn extract_zip(archive: &Path, destination: &Path) -> FetchResult<()> {
+    let archive_name = archive.display().to_string();
+    progress(format!("extracting {archive_name}"));
     if destination.exists() {
         fs::remove_dir_all(destination).map_err(|e| io_error("failed to replace install", e))?;
     }
@@ -977,6 +2105,10 @@ fn extract_zip(archive: &Path, destination: &Path) -> FetchResult<()> {
         .map_err(|e| error(format!("failed to read {}: {e}", archive.display())))?;
     let mut names = Vec::new();
     for index in 0..archive.len() {
+        if cancellation_requested() {
+            let _ = fs::remove_dir_all(destination);
+            return Err(error("archive extraction cancelled"));
+        }
         let entry = archive
             .by_index(index)
             .map_err(|e| error(format!("failed to read zip entry: {e}")))?;
@@ -998,6 +2130,10 @@ fn extract_zip(archive: &Path, destination: &Path) -> FetchResult<()> {
         })
         .map_or(0, |_| 1);
     for index in 0..archive.len() {
+        if cancellation_requested() {
+            let _ = fs::remove_dir_all(destination);
+            return Err(error("archive extraction cancelled"));
+        }
         let mut entry = archive
             .by_index(index)
             .map_err(|e| error(format!("failed to read zip entry: {e}")))?;
@@ -1031,6 +2167,7 @@ fn extract_zip(archive: &Path, destination: &Path) -> FetchResult<()> {
                 .map_err(|e| io_error("failed to set install permissions", e))?;
         }
     }
+    progress(format!("extracted {archive_name}"));
     Ok(())
 }
 
@@ -1062,6 +2199,16 @@ fn verify_sha256(path: &Path, expected: &str) -> FetchResult<()> {
             expected.trim(),
             actual
         )))
+    }
+}
+
+fn verify_download(path: &Path, expected: &str) -> FetchResult<()> {
+    match verify_sha256(path, expected) {
+        Ok(()) => Ok(()),
+        Err(err) => {
+            let _ = fs::remove_file(path);
+            Err(err)
+        }
     }
 }
 
@@ -1101,8 +2248,53 @@ fn host_os() -> FetchResult<&'static str> {
     match std::env::consts::OS {
         "macos" => Ok("darwin"),
         "linux" => Ok("linux"),
+        "windows" => Ok("windows"),
         other => Err(error(format!("unsupported operating system: {other}"))),
     }
+}
+
+fn node_os() -> FetchResult<&'static str> {
+    match std::env::consts::OS {
+        "macos" => Ok("darwin"),
+        "linux" if cfg!(target_env = "musl") => Err(error(
+            "Node.js does not publish official musl archives; use a distribution package or a glibc-based OVM runtime",
+        )),
+        "linux" => Ok("linux"),
+        "windows" => Ok("win"),
+        other => Err(error(format!("unsupported operating system: {other}"))),
+    }
+}
+
+fn executable_name(executable: &str) -> String {
+    if cfg!(windows)
+        && !executable.ends_with(".exe")
+        && !executable.ends_with(".cmd")
+        && !executable.ends_with(".bat")
+    {
+        format!("{executable}.exe")
+    } else {
+        executable.to_string()
+    }
+}
+
+fn platform_executable_path(bin: &Path, executable: &str) -> PathBuf {
+    let direct = bin.join(executable);
+    if cfg!(windows) {
+        for extension in ["exe", "cmd", "bat"] {
+            let candidate = bin.join(format!("{executable}.{extension}"));
+            if candidate.is_file() {
+                return candidate;
+            }
+        }
+    }
+    if direct.is_file() || !cfg!(windows) {
+        return direct;
+    }
+    bin.join(executable_name(executable))
+}
+
+fn executable_in_bin(dir: &Path, executable: &str) -> PathBuf {
+    platform_executable_path(&dir.join("bin"), executable)
 }
 
 fn host_arch() -> FetchResult<&'static str> {
@@ -1117,9 +2309,29 @@ fn rustup_target_triple() -> FetchResult<&'static str> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("macos", "aarch64") => Ok("aarch64-apple-darwin"),
         ("macos", "x86_64") => Ok("x86_64-apple-darwin"),
+        ("linux", "aarch64") if cfg!(target_env = "musl") => Ok("aarch64-unknown-linux-musl"),
+        ("linux", "x86_64") if cfg!(target_env = "musl") => Ok("x86_64-unknown-linux-musl"),
         ("linux", "aarch64") => Ok("aarch64-unknown-linux-gnu"),
         ("linux", "x86_64") => Ok("x86_64-unknown-linux-gnu"),
+        ("windows", "x86_64") => Ok("x86_64-pc-windows-msvc"),
+        ("windows", "aarch64") => Ok("aarch64-pc-windows-msvc"),
         (os, arch) => Err(error(format!("unsupported rustup target: {arch}-{os}"))),
+    }
+}
+
+fn deno_target_triple() -> FetchResult<&'static str> {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => Ok("aarch64-apple-darwin"),
+        ("macos", "x86_64") => Ok("x86_64-apple-darwin"),
+        ("linux", "x86_64") if cfg!(target_env = "musl") => Ok("x86_64-unknown-linux-musl"),
+        ("linux", "aarch64") if cfg!(target_env = "musl") => {
+            Err(error("Deno does not publish aarch64 musl archives"))
+        }
+        ("linux", "aarch64") => Ok("aarch64-unknown-linux-gnu"),
+        ("linux", "x86_64") => Ok("x86_64-unknown-linux-gnu"),
+        ("windows", "x86_64") => Ok("x86_64-pc-windows-msvc"),
+        ("windows", "aarch64") => Ok("aarch64-pc-windows-msvc"),
+        (os, arch) => Err(error(format!("unsupported Deno target: {arch}-{os}"))),
     }
 }
 
@@ -1127,8 +2339,14 @@ fn python_target_triple() -> FetchResult<&'static str> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("macos", "aarch64") => Ok("aarch64-apple-darwin"),
         ("macos", "x86_64") => Ok("x86_64-apple-darwin"),
+        ("linux", "x86_64") if cfg!(target_env = "musl") => Ok("x86_64-unknown-linux-musl"),
+        ("linux", "aarch64") if cfg!(target_env = "musl") => Err(error(
+            "python-build-standalone does not publish aarch64 musl install archives",
+        )),
         ("linux", "aarch64") => Ok("aarch64-unknown-linux-gnu"),
         ("linux", "x86_64") => Ok("x86_64-unknown-linux-gnu"),
+        ("windows", "x86_64") => Ok("x86_64-pc-windows-msvc"),
+        ("windows", "aarch64") => Ok("aarch64-pc-windows-msvc"),
         (os, arch) => Err(error(format!("unsupported Python target: {arch}-{os}"))),
     }
 }
@@ -1138,6 +2356,8 @@ struct NodeRelease {
     version: String,
     #[serde(default)]
     lts: serde_json::Value,
+    #[serde(default)]
+    date: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1153,6 +2373,10 @@ struct GithubRelease {
     tag_name: String,
     #[serde(default)]
     assets: Vec<GithubAsset>,
+    #[serde(default)]
+    published_at: Option<String>,
+    #[serde(default)]
+    prerelease: bool,
 }
 
 #[derive(Deserialize)]
@@ -1204,14 +2428,26 @@ fn python_versions() -> FetchResult<Vec<String>> {
     let mut versions = Vec::new();
     for release in python_releases(3)? {
         for asset in release.assets {
-            if let Some(version) = parse_cpython_asset_version(&asset.name) {
+            if let Some(version) = parse_cpython_asset_version_variant(&asset.name) {
                 versions.push(version);
             }
         }
     }
     versions.sort_by(|a, b| compare_versions(b, a));
-    versions.dedup();
+    dedup_versions(&mut versions);
     Ok(versions)
+}
+
+/// Parse a python-build-standalone asset into a version, keeping the
+/// free-threaded variant distinct as `<version>+freethreaded` so plain
+/// installs never resolve to a different ABI.
+fn parse_cpython_asset_version_variant(asset_name: &str) -> Option<String> {
+    let version = parse_cpython_asset_version(asset_name)?;
+    if asset_name.contains("-freethreaded-install_only") {
+        Some(format!("{version}+freethreaded"))
+    } else {
+        Some(version)
+    }
 }
 
 fn rust_versions() -> FetchResult<Vec<String>> {
@@ -1274,11 +2510,26 @@ fn parse_cpython_asset_version(asset_name: &str) -> Option<String> {
 
 fn python_asset(version: &str) -> FetchResult<GithubAsset> {
     let target = python_target_triple()?;
+    let (core, variant) = version
+        .split_once('+')
+        .map_or((version, ""), |(core, variant)| (core, variant));
+    if !matches!(variant, "" | "freethreaded") {
+        return Err(error(format!(
+            "unsupported Python variant `{variant}`; use +freethreaded"
+        )));
+    }
+    // The variant is a suffix on the archive name rather than part of the
+    // target triple: `<target>-freethreaded-install_only.tar.gz` versus
+    // `<target>-install_only.tar.gz`. Exact suffix matching keeps plain
+    // installs from ever selecting a free-threaded build.
+    let suffix = if variant == "freethreaded" {
+        format!("{target}-freethreaded-install_only.tar.gz")
+    } else {
+        format!("{target}-install_only.tar.gz")
+    };
     for release in python_releases(5)? {
         for asset in release.assets {
-            if asset.name.starts_with(&format!("cpython-{version}+"))
-                && asset.name.contains(target)
-                && asset.name.ends_with("install_only.tar.gz")
+            if asset.name.starts_with(&format!("cpython-{core}+")) && asset.name.ends_with(&suffix)
             {
                 return Ok(asset);
             }
@@ -1294,6 +2545,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn dedup_versions_handles_interleaved_variant_duplicates() {
+        let mut versions = vec![
+            "3.13.1+freethreaded".to_string(),
+            "3.13.1".to_string(),
+            "3.13.1+freethreaded".to_string(),
+            "3.13.1".to_string(),
+        ];
+        versions.sort_by(|a, b| compare_versions(b, a));
+        dedup_versions(&mut versions);
+        assert_eq!(versions.len(), 2);
+    }
+
+    #[test]
+    fn formats_byte_quantities() {
+        assert_eq!(format_bytes(512), "512 B");
+        assert_eq!(format_bytes(2048), "2.0 KiB");
+        assert_eq!(format_bytes(45 * 1024 * 1024), "45.0 MiB");
+    }
+
+    #[test]
     fn parses_checksum_lines() {
         let contents = "abc  node-v22.tar.gz\ndef *go1.tar.gz\n";
         assert_eq!(
@@ -1301,6 +2572,31 @@ mod tests {
             Some("abc".into())
         );
         assert_eq!(parse_checksums(contents, "go1.tar.gz"), Some("def".into()));
+    }
+
+    #[test]
+    fn python_asset_version_marks_freethreaded_variant() {
+        assert_eq!(
+            parse_cpython_asset_version_variant(
+                "cpython-3.13.18+20261215-x86_64-unknown-linux-gnu-freethreaded-install_only.tar.gz"
+            ),
+            Some("3.13.18+freethreaded".to_string())
+        );
+        assert_eq!(
+            parse_cpython_asset_version_variant(
+                "cpython-3.13.18+20261215-x86_64-unknown-linux-gnu-install_only.tar.gz"
+            ),
+            Some("3.13.18".to_string())
+        );
+    }
+
+    #[test]
+    fn adoptium_rejects_unknown_image_variant_before_network() {
+        let result = adoptium_package("21.0.5+server", "linux", "x64");
+        match result {
+            Err(error) => assert!(error.to_string().contains("unsupported Java image variant")),
+            Ok(_) => panic!("invalid Java variant should fail before any network access"),
+        }
     }
 
     #[test]
@@ -1317,5 +2613,158 @@ mod tests {
     fn normalizes_runtime_versions() {
         assert_eq!(Runtime::Node.normalize("v22.1.0"), "22.1.0");
         assert_eq!(Runtime::Go.normalize("go1.23.4"), "1.23.4");
+    }
+
+    #[test]
+    fn validates_locked_checksum_and_url_against_the_same_artifact() {
+        let dir = std::env::temp_dir().join(format!("ovm-provenance-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        write_provenance(
+            &dir,
+            "node",
+            "22.0.0",
+            vec![install_artifact(
+                "node.tar.gz".into(),
+                "https://nodejs.org/dist/v22.0.0/node.tar.gz".into(),
+                Some("ABC".into()),
+            )],
+        )
+        .unwrap();
+        assert!(
+            validate_locked_provenance(
+                &dir,
+                "node",
+                "22.0.0",
+                Some("abc"),
+                Some("https://nodejs.org/dist/v22.0.0/node.tar.gz"),
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_locked_provenance(
+                &dir,
+                "node",
+                "22.0.0",
+                Some("def"),
+                Some("https://nodejs.org/dist/v22.0.0/node.tar.gz"),
+            )
+            .is_err()
+        );
+        assert!(validate_locked_provenance(&dir, "node", "22.0.0", None, None).is_ok());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn interrupted_install_backup_is_recovered_before_reinstalling() {
+        let root = std::env::temp_dir().join(format!("ovm-recover-test-{}", std::process::id()));
+        let final_dir = root.join("installs").join("node").join("22.0.0");
+        let backup = root
+            .join("installs")
+            .join("node")
+            .join(".22.0.0.backup-test");
+        fs::create_dir_all(&backup).unwrap();
+        fs::write(backup.join("placeholder"), "x").unwrap();
+        assert!(recover_interrupted_install(&final_dir).unwrap());
+        assert!(final_dir.exists());
+        assert!(!backup.exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn staged_install_replaces_existing_directory_without_leaving_backup() {
+        let root = std::env::temp_dir().join(format!("ovm-atomic-test-{}", std::process::id()));
+        let final_dir = root.join("installs").join("node").join("22.0.0");
+        let staging = root.join("installs").join("node").join(".22.0.0.tmp-test");
+        fs::create_dir_all(&final_dir).unwrap();
+        fs::write(final_dir.join("old"), "old").unwrap();
+        fs::create_dir_all(&staging).unwrap();
+        fs::write(staging.join("new"), "new").unwrap();
+        commit_staged_install(&staging, &final_dir).unwrap();
+        assert_eq!(fs::read_to_string(final_dir.join("new")).unwrap(), "new");
+        assert!(!final_dir.join("old").exists());
+        assert!(!staging.exists());
+        assert!(
+            !root
+                .join("installs")
+                .join("node")
+                .join(".22.0.0.backup-test")
+                .exists()
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn install_presence_requires_the_runtime_executable() {
+        let root = std::env::temp_dir().join(format!("ovm-present-test-{}", std::process::id()));
+        let paths = OpenVmPaths { root: root.clone() };
+        let dir = paths.install_dir("node", "22.0.0");
+        fs::create_dir_all(dir.join("bin")).unwrap();
+        assert!(!install_present(&paths, Runtime::Node, "22.0.0"));
+        fs::write(executable_in_bin(&dir, "node"), "binary").unwrap();
+        assert!(install_present(&paths, Runtime::Node, "22.0.0"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn verify_download_removes_corrupt_cached_file() {
+        let file = std::env::temp_dir().join(format!("ovm-corrupt-cache-{}", std::process::id()));
+        fs::write(&file, "not the expected artifact").unwrap();
+        assert!(verify_download(&file, &"0".repeat(64)).is_err());
+        assert!(!file.exists());
+    }
+
+    #[test]
+    fn rust_dated_nightly_resolution_is_local() {
+        assert_eq!(
+            resolve_remote("rust", "nightly-2024-01-01").unwrap(),
+            "nightly-2024-01-01"
+        );
+    }
+
+    #[test]
+    fn adoptium_exact_matching_uses_openjdk_and_semver_cores() {
+        let version_data = AdoptiumVersionData {
+            openjdk_version: "21.0.3+9-LTS".to_string(),
+            semver: "21.0.3+9.0.LTS".to_string(),
+        };
+        assert!(adoptium_version_matches(&version_data, "21.0.3"));
+        assert!(!adoptium_version_matches(&version_data, "21.0.4"));
+        let four_part = AdoptiumVersionData {
+            openjdk_version: "25.0.5.1+2-LTS".to_string(),
+            semver: "25.0.5+100000002.0.LTS".to_string(),
+        };
+        assert!(adoptium_version_matches(&four_part, "25.0.5.1"));
+        assert!(!adoptium_version_matches(&four_part, "25.0.5"));
+        let java8_update = AdoptiumVersionData {
+            openjdk_version: "8u412-b08".to_string(),
+            semver: "8.0.412+8".to_string(),
+        };
+        assert!(adoptium_version_matches(&java8_update, "8.0.412"));
+        assert!(!adoptium_version_matches(&java8_update, "8.0.422"));
+        let java8_legacy = AdoptiumVersionData {
+            openjdk_version: "1.8.0_412-b08".to_string(),
+            semver: String::new(),
+        };
+        assert!(adoptium_version_matches(&java8_legacy, "8.0.412"));
+    }
+
+    #[test]
+    fn compare_versions_orders_feature_releases_numerically() {
+        assert!(compare_versions("21", "8").is_gt());
+        assert!(compare_versions("8", "21").is_lt());
+    }
+
+    #[test]
+    fn mirror_rewrites_origin_and_preserves_path() {
+        unsafe {
+            std::env::set_var("OVM_MIRROR", "https://mirror.example/root");
+        }
+        assert_eq!(
+            mirrored_url("https://nodejs.org/dist/v22/node.tar.gz"),
+            "https://mirror.example/root/dist/v22/node.tar.gz"
+        );
+        unsafe {
+            std::env::remove_var("OVM_MIRROR");
+        }
     }
 }

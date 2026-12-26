@@ -5,10 +5,20 @@
 - Output is plain text, monochrome, grep-friendly: `ovm current` → version only
   on stdout.
 - Tables align with fixed-width columns (`ovm list`); missing data shows `—`.
-- Errors are one-line `openvm:`/`ovm:`-prefixed messages on stderr with a
+- Errors are one-line `ovm:`-prefixed messages on stderr with an
   actionable hint (e.g. `run ovm install node@22.14.0`).
 - `--help` text is the documentation; hidden commands (`shim`, `exec`) are
   `#[command(hide = true)]`.
+- `ovm tui` is a ratatui alternate-screen interface: left tool table, right
+  detail plus installed/remote panes, monochrome with cyan focus. It is
+  local-first; network and uninstall operations run on background threads and
+  report stage-level progress in the operation log. Keys: `j/k`/arrows move,
+  `Tab` cycles focus, `/` filters tools, `v` loads remote versions, `f` cycles
+  stable/all/compatible remote filters, `Enter` installs the selected remote
+  version, `i` enters a version requirement, `m` marks a version, `x` confirms
+  single or bulk uninstall, `d` toggles doctor, `l` opens a scrollable operation log, `c` requests cooperative
+  cancellation, `u` sets a user default, `p` writes a project pin, `r`
+  refreshes, `q` exits.
 
 ## Landing (`packages/landing`)
 
@@ -27,3 +37,10 @@
 
 Real CLI output in demos, obvious primary CTA, tabular numerals, purposeful
 animation only.
+
+
+## Desktop diagnostics
+
+OVM Desktop exposes the same core diagnostic report through its Doctor button:
+state paths, plugin count, shim count, broken shims and whether the shim
+directory is on `PATH`. The sidebar and detail panes scroll independently.
