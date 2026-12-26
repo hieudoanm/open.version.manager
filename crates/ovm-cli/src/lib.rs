@@ -398,6 +398,24 @@ pub fn run(cli: Cli) -> ExitCode {
     let paths = OpenVmPaths::discover();
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let json = cli.json;
+    // Terminal progress: the TUI and desktop register their own handlers, but
+    // plain command invocations otherwise see nothing during long downloads
+    // or extractions. Stderr keeps stdout clean for scripting and `--json`.
+    let terminal_progress = {
+        #[cfg(feature = "tui")]
+        {
+            !matches!(cli.command, Commands::Tui)
+        }
+        #[cfg(not(feature = "tui"))]
+        {
+            true
+        }
+    };
+    if terminal_progress {
+        fetch::set_progress_handler(Some(Box::new(|message| {
+            eprintln!("ovm: {message}");
+        })));
+    }
     match cli.command {
         Commands::Setup {
             apply_path,
@@ -2113,7 +2131,7 @@ fn cmd_shell(paths: &OpenVmPaths, spec_args: &[String]) -> ExitCode {
     }
     let shell = std::env::var("SHELL").unwrap_or_else(|_| {
         if cfg!(windows) {
-            "powershell".to_string()
+            windows_shell()
         } else {
             "/bin/sh".to_string()
         }
@@ -2138,17 +2156,63 @@ fn cmd_shell(paths: &OpenVmPaths, spec_args: &[String]) -> ExitCode {
             .collect::<Vec<_>>()
             .join(" ")
     );
-    match std::process::Command::new(&shell)
-        .env("PATH", path)
-        .env("OVM_SHELL", "1")
-        .status()
-    {
+    let mut command = shell_command(&shell);
+    match command.env("PATH", path).env("OVM_SHELL", "1").status() {
         Ok(status) => exit_status(status),
         Err(error) => {
             eprintln!("ovm: failed to start shell `{shell}`: {error}");
             ExitCode::FAILURE
         }
     }
+}
+
+/// Pick a Windows shell when `SHELL` is unset: prefer PowerShell 7 (`pwsh`)
+/// when installed, fall back to the Windows PowerShell that ships with the
+/// OS, then `cmd` as the last resort.
+fn windows_shell() -> String {
+    for candidate in ["pwsh.exe", "powershell.exe"] {
+        if executable_on_path(candidate) {
+            return candidate.trim_end_matches(".exe").to_string();
+        }
+    }
+    "cmd".to_string()
+}
+
+fn executable_on_path(name: &str) -> bool {
+    let Some(path) = std::env::var_os("PATH") else {
+        return false;
+    };
+    std::env::split_paths(&path).any(|dir| dir.join(name).is_file())
+}
+
+/// Build the subshell invocation. POSIX shells are started directly; Windows
+/// shells get prompt indication because `OVM_SHELL=1` is otherwise invisible:
+/// PowerShell/pwsh receive a `prompt` function prefixed with `[ovm]`, and
+/// `cmd` honors the `PROMPT` environment variable.
+fn shell_command(shell: &str) -> std::process::Command {
+    let stem = Path::new(shell)
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let mut command = std::process::Command::new(shell);
+    if cfg!(windows) {
+        match stem.as_str() {
+            "powershell" | "pwsh" => {
+                command.args([
+                    "-NoLogo",
+                    "-NoExit",
+                    "-Command",
+                    "function global:prompt { '[ovm] ' + $PWD.Path + '> ' }",
+                ]);
+            }
+            "cmd" => {
+                command.arg("/K");
+                command.env("PROMPT", "[ovm] $P$G");
+            }
+            _ => {}
+        }
+    }
+    command
 }
 
 fn resolve_executable(

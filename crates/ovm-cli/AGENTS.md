@@ -23,7 +23,11 @@
   executables and then activated with rollback preservation. Successful installs write
   `.ovm-provenance.toml`; `OVM_MIRROR` rewrites download origins and
   `OVM_OFFLINE=1` reuses warmed metadata/artifact caches for direct archive
-  runtimes while failing closed otherwise. This module also owns shim creation
+  runtimes while failing closed otherwise. Downloads report byte-level progress
+  (with totals probed through a content-length HEAD request) and extractions
+  report zip entry counts or tar elapsed time through the shared progress
+  handler; plain CLI invocations print progress to stderr while the TUI and
+  desktop register their own handlers. This module also owns shim creation
   and process execution, including rustup dispatch, Python `python`/`pip`
   fallbacks and Corepack-backed Node `pnpm`/`yarn` execution.
 - `src/cache.rs` — cache listing, checksum verification, clean/prune planning

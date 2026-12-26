@@ -297,6 +297,7 @@ fn download_with_progress(
     command: &mut Command,
     temporary: &Path,
     file_name: &str,
+    total: Option<u64>,
 ) -> FetchResult<std::process::ExitStatus> {
     let mut child = command
         .spawn()
@@ -316,9 +317,19 @@ fn download_with_progress(
                 let elapsed = last_report.elapsed();
                 if elapsed >= std::time::Duration::from_secs(1) && size != last_size {
                     let rate = (size - last_size) as f64 / elapsed.as_secs_f64();
+                    let transferred = match total {
+                        Some(total) if total > 0 => {
+                            let percent = size.saturating_mul(100) / total;
+                            format!(
+                                "{}/{} ({percent}%)",
+                                format_bytes(size),
+                                format_bytes(total)
+                            )
+                        }
+                        _ => format_bytes(size),
+                    };
                     progress(format!(
-                        "downloading {file_name}: {} @ {}/s",
-                        format_bytes(size),
+                        "downloading {file_name}: {transferred} @ {}/s",
                         format_bytes(rate as u64)
                     ));
                     last_report = std::time::Instant::now();
@@ -1905,6 +1916,40 @@ fn mirrored_url(url: &str) -> String {
     url.to_string()
 }
 
+/// Probe the upstream for a `Content-Length` with a HEAD request. Mirrors
+/// apply because the effective URL is probed; failure is silent — byte totals
+/// in progress output are a nicety, not a requirement.
+fn content_length(effective_url: &str) -> Option<u64> {
+    let output = Command::new("curl")
+        .args(["-fsIL", "--max-time", "10", "-A", "ovm"])
+        .arg(effective_url)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    parse_content_length(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// Parse the last `Content-Length` header out of a HEAD response. Redirected
+/// responses contain several header blocks, so the last occurrence wins.
+fn parse_content_length(headers: &str) -> Option<u64> {
+    let mut length = None;
+    for line in headers.lines() {
+        if let Some(value) = line
+            .split_once(':')
+            .filter(|(name, _)| name.trim().eq_ignore_ascii_case("content-length"))
+            .map(|(_, value)| value.trim())
+            && let Ok(parsed) = value.parse::<u64>()
+        {
+            length = Some(parsed);
+        }
+    }
+    length.filter(|length| *length > 0)
+}
+
 fn download_file_once(url: &str, destination: &Path) -> FetchResult<()> {
     if destination.exists() {
         return Ok(());
@@ -1929,16 +1974,17 @@ fn download_file_once(url: &str, destination: &Path) -> FetchResult<()> {
     }
     let temporary = destination.with_extension("download");
     let _ = fs::remove_file(&temporary);
+    let total = content_length(&effective_url);
     let mut command = Command::new("curl");
     command
-        .args(["-fL", "--retry", "3", "--connect-timeout", "20", "-o"])
+        .args(["-fsSL", "--retry", "3", "--connect-timeout", "20", "-o"])
         .arg(&temporary)
         .arg(&effective_url);
     let file_name = destination
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "archive".to_string());
-    let status = match download_with_progress(&mut command, &temporary, &file_name) {
+    let status = match download_with_progress(&mut command, &temporary, &file_name, total) {
         Ok(status) => status,
         Err(err) => {
             let _ = fs::remove_file(&temporary);
@@ -2065,6 +2111,46 @@ fn download_string(url: &str) -> FetchResult<String> {
     Ok(body)
 }
 
+/// Wait for a `tar` extraction while reporting elapsed time. Entry-level
+/// progress is impractical for tar because counting entries requires
+/// decompressing the whole archive first; elapsed time at least shows the
+/// operation is alive for large runtimes such as the JDK.
+fn extract_tar_with_progress(
+    command: &mut Command,
+    archive: &Path,
+) -> FetchResult<std::process::ExitStatus> {
+    let mut child = command
+        .spawn()
+        .map_err(|e| io_error("failed to start archive extraction", e))?;
+    let started = std::time::Instant::now();
+    let mut last_report = std::time::Instant::now();
+    loop {
+        if cancellation_requested() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error("archive extraction cancelled"));
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status),
+            Ok(None) => {
+                if last_report.elapsed() >= std::time::Duration::from_secs(4) {
+                    progress(format!(
+                        "extracting {} ({}s elapsed)",
+                        archive
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| "archive".to_string()),
+                        started.elapsed().as_secs()
+                    ));
+                    last_report = std::time::Instant::now();
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            Err(err) => return Err(io_error("failed to wait for archive extraction", err)),
+        }
+    }
+}
+
 fn extract_tar_gz(archive: &Path, destination: &Path) -> FetchResult<()> {
     progress(format!("extracting {}", archive.display()));
     if destination.exists() {
@@ -2078,7 +2164,7 @@ fn extract_tar_gz(archive: &Path, destination: &Path) -> FetchResult<()> {
         .arg("-C")
         .arg(destination)
         .args(["--strip-components", "1"]);
-    let status = match cancellable_status(&mut command, "archive extraction") {
+    let status = match extract_tar_with_progress(&mut command, archive) {
         Ok(status) => status,
         Err(err) => {
             let _ = fs::remove_dir_all(destination);
@@ -2129,10 +2215,18 @@ fn extract_zip(archive: &Path, destination: &Path) -> FetchResult<()> {
             })
         })
         .map_or(0, |_| 1);
-    for index in 0..archive.len() {
+    let total_entries = archive.len();
+    let mut last_report = std::time::Instant::now();
+    for index in 0..total_entries {
         if cancellation_requested() {
             let _ = fs::remove_dir_all(destination);
             return Err(error("archive extraction cancelled"));
+        }
+        if last_report.elapsed() >= std::time::Duration::from_secs(2) {
+            progress(format!(
+                "extracting {archive_name}: {index}/{total_entries} entries"
+            ));
+            last_report = std::time::Instant::now();
         }
         let mut entry = archive
             .by_index(index)
@@ -2542,6 +2636,19 @@ fn python_asset(version: &str) -> FetchResult<GithubAsset> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn content_length_parses_last_header() {
+        let headers = "HTTP/1.1 301 Moved\r\nContent-Length: 100\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 4200\r\n\r\n";
+        assert_eq!(parse_content_length(headers), Some(4200));
+    }
+
+    #[test]
+    fn content_length_handles_case_and_missing_headers() {
+        assert_eq!(parse_content_length("content-length: 512\r\n"), Some(512));
+        assert_eq!(parse_content_length("content-length: 0\r\n"), None);
+        assert_eq!(parse_content_length("server: nginx\r\n"), None);
+    }
+
     use super::*;
 
     #[test]

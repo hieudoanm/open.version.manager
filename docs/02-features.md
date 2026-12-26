@@ -19,7 +19,7 @@
 | `ovm verify [tool@ver…] [--all]` | Check executables, provenance and cached-artifact checksums; errors are unusable installs, warnings affect reinstalls only |
 | `ovm repair` | Recreate shims, remove interrupted staging directories, recover or drop interrupted-install backups, delete corrupt cache artifacts and broken shims, then report anything still needing reinstall |
 | `ovm migrate [nvm\|pyenv\|asdf\|mise]` | Read-only migration report: installed versions, conflicting shell hooks, project pins ovm already reads and equivalent ovm commands |
-| `ovm shell <tool@ver>…` | Open a subshell with the explicit versions first on PATH |
+| `ovm shell <tool@ver>…` | Open a subshell with the explicit versions first on PATH; on Windows prefers `pwsh`, falls back to `powershell` then `cmd`, and PowerShell/cmd prompts gain an `[ovm]` prefix |
 | `ovm cache list` | Show cached artifacts and metadata, size and provenance references |
 | `ovm cache verify` | Verify checksum-backed cached artifacts against install provenance |
 | `ovm cache clean [--yes]` | Remove runtime archives and refreshable metadata after explicit confirmation; preserves Corepack state |
@@ -127,7 +127,9 @@ Node/npm/npx/Corepack, Python/pip, Go, Java, Kotlin, Bun, Deno and Rust.
 - `/` tool filtering
 - install from a typed requirement or the selected remote version
 - version marking and confirmed bulk uninstall
-- stage-level operation progress and a scrollback log
+- byte-level download progress (bytes transferred, total when the upstream
+  advertises a content length, percentage and rate), zip entry counts and tar
+  extraction elapsed time, plus a scrollback log
 - scrollable operation log (`l`)
 - cooperative cancellation (`c`) for downloads, extraction, rustup operations
   and Ruby source builds; cancellation terminates the active child process but
