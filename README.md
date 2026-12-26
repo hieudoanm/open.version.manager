@@ -21,6 +21,12 @@
     alt="ovm CLI demo: inventory, node@22 install with byte-level progress, user pin, shim dispatch and doctor" />
 </p>
 
+## Screenshots
+
+| OVM Desktop | Landing |
+| --- | --- |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="packages/apps/desktop/rune/e2e/screenshots/dark/01-overview.png"><img alt="OVM Desktop — installed toolchains and versions overview" src="packages/apps/desktop/rune/e2e/screenshots/light/01-overview.png"></picture> | ![OpenVM landing site](packages/landing/screenshots/00-home.png) |
+
 ## What it does
 
 - `ovm install node@22 python@3.13` — install checksum-verified Node.js,
