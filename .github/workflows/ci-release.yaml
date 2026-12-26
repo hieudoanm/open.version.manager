@@ -72,6 +72,11 @@ jobs:
           targets: ${{ matrix.target }}
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2.9.3
+      # The repository rust-toolchain.toml overrides the toolchain installed
+      # above, so targets must be added explicitly through rustup (which
+      # respects the override) — otherwise only host-target builds work.
+      - name: Install cross target
+        run: rustup target add ${{ matrix.target }}
       - name: Install musl linker
         if: contains(matrix.target, 'linux-musl')
         run: |
