@@ -12,4 +12,4 @@ overrides:
   magic-string@1: 1.5.3
   minimatch@11: 11.0.27
   path-scurry@4: 4.1.6
-  postcss-selector-parser: 6.1.6
+  postcss-selector-parser: 7.2.1
