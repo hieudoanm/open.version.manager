@@ -8,6 +8,16 @@ use ratatui::backend::TestBackend;
 use super::input::handle_key;
 use super::model::App;
 use super::render::draw;
+use crate::fetch::RemoteVersion;
+
+fn remote(version: &str, prerelease: bool) -> RemoteVersion {
+    RemoteVersion {
+        version: version.to_string(),
+        date: None,
+        label: None,
+        prerelease,
+    }
+}
 
 fn fixture(tag: &str) -> (PathBuf, OpenVmPaths, PathBuf) {
     let root = std::env::temp_dir().join(format!("ovm-tui-{tag}-{}", std::process::id()));
@@ -94,12 +104,50 @@ fn install_input_returns_job() {
     }
     assert_eq!(
         handle_key(&mut app, KeyCode::Enter),
-        Some(super::model::Job::Install {
+        Some(super::model::Job::ResolveInstall {
             tool: "node".into(),
             req: "22".into(),
         })
     );
     assert_eq!(app.mode, super::model::InputMode::Normal);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn remote_enter_requires_install_confirmation_with_exact_target() {
+    let (root, paths, cwd) = fixture("remote-confirm");
+    let mut app = App::new(paths, cwd);
+    select_node(&mut app);
+    app.set_remote("node".into(), vec![remote("22.12.0", false)]);
+    app.focus = super::model::Focus::Remote;
+    assert_eq!(handle_key(&mut app, KeyCode::Enter), None);
+    assert!(matches!(
+        app.mode,
+        super::model::InputMode::ConfirmInstall { ref resolved, ref tool, .. }
+        if resolved == "22.12.0" && tool == "node"
+    ));
+    assert_eq!(
+        handle_key(&mut app, KeyCode::Char('y')),
+        Some(super::model::Job::Install {
+            tool: "node".into(),
+            req: "22.12.0".into(),
+        })
+    );
+    assert_eq!(app.mode, super::model::InputMode::Normal);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn install_confirmation_can_be_declined() {
+    let (root, paths, cwd) = fixture("remote-decline");
+    let mut app = App::new(paths, cwd);
+    select_node(&mut app);
+    app.set_remote("node".into(), vec![remote("22.12.0", false)]);
+    app.focus = super::model::Focus::Remote;
+    handle_key(&mut app, KeyCode::Enter);
+    assert_eq!(handle_key(&mut app, KeyCode::Char('n')), None);
+    assert_eq!(app.mode, super::model::InputMode::Normal);
+    assert_eq!(app.status, "install cancelled");
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -169,11 +217,14 @@ fn marked_versions_use_bulk_uninstall_confirmation() {
 fn remote_filter_excludes_prereleases_in_stable_mode() {
     let (root, paths, cwd) = fixture("remote-filter");
     let mut app = App::new(paths, cwd);
-    app.set_remote("node".into(), vec!["22.11.0".into(), "23.0.0-rc.1".into()]);
+    app.set_remote(
+        "node".into(),
+        vec![remote("22.11.0", false), remote("23.0.0-rc.1", true)],
+    );
     let stable: Vec<&str> = app
         .filtered_remote_versions()
         .into_iter()
-        .map(String::as_str)
+        .map(|version| version.version.as_str())
         .collect();
     assert_eq!(stable, vec!["22.11.0"]);
     app.cycle_remote_filter();

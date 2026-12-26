@@ -552,6 +552,95 @@ fn header(state: &State, k: &Kit) -> El {
         )
 }
 
+fn operations_panel(state: &State, k: &Kit) -> El {
+    let mut children: Vec<El> = Vec::new();
+    if let Some(active) = &state.busy {
+        let mut line = row()
+            .w_full()
+            .items_center()
+            .gap(10.0)
+            .child(badge("active", theme::accent(), k))
+            .child(
+                text(active.clone())
+                    .font(k.ty.small)
+                    .color(k.c.text_base)
+                    .truncate(),
+            )
+            .child(el().grow(1.0))
+            .child(
+                Button::new("Cancel")
+                    .variant(ButtonVariant::Ghost)
+                    .control_size(ControlSize::Small)
+                    .disabled(state.cancelling)
+                    .on_press(|s: &mut State| actions::cancel_active(s))
+                    .build(k),
+            );
+        if state.cancelling {
+            line = line.child(
+                text("cancelling…")
+                    .font(k.ty.caption())
+                    .color(theme::warning()),
+            );
+        }
+        children.push(line);
+        if let Some(progress) = &state.progress {
+            children.push(
+                text(progress.clone())
+                    .font(k.ty.caption())
+                    .color(k.c.text_faint)
+                    .truncate(),
+            );
+        }
+    }
+    for (index, job) in state.queue.iter().enumerate() {
+        children.push(
+            row()
+                .w_full()
+                .items_center()
+                .gap(10.0)
+                .child(badge("queued", theme::warning(), k))
+                .child(
+                    text(job.label())
+                        .font(k.ty.small)
+                        .color(k.c.text_muted)
+                        .truncate(),
+                )
+                .child(el().grow(1.0))
+                .child(
+                    Button::new("Drop")
+                        .variant(ButtonVariant::Ghost)
+                        .control_size(ControlSize::Small)
+                        .on_press(move |s: &mut State| actions::remove_queued(s, index))
+                        .build(k),
+                ),
+        );
+    }
+    for operation in state.operations.iter().rev().take(4).rev() {
+        children.push(
+            row()
+                .w_full()
+                .items_center()
+                .gap(10.0)
+                .child(badge(
+                    if operation.ok { "done" } else { "failed" },
+                    if operation.ok {
+                        theme::success()
+                    } else {
+                        theme::danger()
+                    },
+                    k,
+                ))
+                .child(
+                    text(format!("{} — {}", operation.label, operation.outcome))
+                        .font(k.ty.caption())
+                        .color(k.c.text_faint)
+                        .truncate(),
+                ),
+        );
+    }
+    col().w_full().gap(6.0).children(children)
+}
+
 fn status_bar(state: &State, k: &Kit) -> El {
     let mut parts = vec![format!("cwd: {}", state.snapshot.cwd.display())];
     if let Some(project) = &state.snapshot.project_config {
@@ -621,6 +710,13 @@ pub fn view(state: &State, k: &Kit) -> El {
                             .child(detail(state, k)),
                     ),
             )
+            .child({
+                if state.busy.is_some() || !state.queue.is_empty() || !state.operations.is_empty() {
+                    operations_panel(state, k).key("operations-panel")
+                } else {
+                    el().key("operations-panel")
+                }
+            })
             .child(status_bar(state, k))
             .child(
                 text("Native Rust · Rune GPU interface · ovm-core + plugin fetchers")

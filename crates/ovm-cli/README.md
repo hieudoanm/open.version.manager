@@ -4,7 +4,9 @@ The **OVM** command-line interface — a dev tool and runtime version manager.
 `src/lib.rs` implements the command surface over `ovm-core`; `src/fetch.rs`
 contains runtime downloaders, staged installation/rollback, provenance, shim
 creation and execution; `src/cache.rs` implements cache inspection,
-verification, cleaning and pruning; `src/report.rs` contains shared
+verification, cleaning and pruning; `src/verify.rs` implements installation
+verification and repair; `src/migrate.rs` implements read-only migration
+reporting for nvm, pyenv, asdf and mise; `src/report.rs` contains shared
 machine-readable inventory/diagnostics; `src/mcp.rs` implements the stdio MCP
 server; `src/tui/` implements the ratatui UI. `src/main.rs` is a thin binary
 that handles shim dispatch (when the
@@ -18,6 +20,8 @@ ovm setup                         # create shims and print PATH setup
 ovm setup --apply-path            # Windows: backup + prepend user PATH
 ovm setup --restore-path          # Windows: restore saved user PATH
 ovm install node@22 python@3.13   # or: ovm install node 22 python 3.13
+ovm install python@3.13+freethreaded  # free-threaded ABI variant
+ovm install java@21.0.5+jre       # JRE image instead of the default JDK
 ovm install go 1.23 rust stable   # independent installs run in parallel
 ovm use node 22 [--path]          # global default or project pin (.ovm.toml)
 ovm uninstall node 22             # multiple specs are accepted
@@ -28,6 +32,11 @@ ovm ls-remote node [--json]       # remote versions
 ovm outdated [tools…] [--json]    # compatible updates
 ovm upgrade node 22 [--dry-run]   # or: ovm upgrade --all
 ovm prune --dry-run               # destructive only with --yes
+ovm verify --all [--json]         # check executables/provenance/checksums
+ovm repair [--json]               # fix shims, staging residue, corrupt cache
+ovm migrate nvm [--json]          # read-only nvm/pyenv/asdf/mise report
+ovm shell node@22                 # subshell with explicit versions on PATH
+ovm exec node@22 --version        # run one command with an explicit version
 ovm cache list [--json]           # inspect artifact/metadata cache
 ovm cache verify [--json]         # verify checksum-backed cached artifacts
 ovm cache prune --dry-run         # destructive only with --yes

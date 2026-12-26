@@ -24,7 +24,12 @@ python3 e2e/capture.py   # headless screenshots (debug binary)
 - `src/data.rs` — pure snapshot builder over `ovm-core` (`installed_versions`,
   registry + project/user pins → `ToolRow`s); `mock_snapshot` for e2e.
 - `src/actions.rs` — `Job` enum + worker threads; results land via
-  `AppHandle::update_if` and always refresh the snapshot afterwards. Doctor
+  `AppHandle::update_if` and always refresh the snapshot afterwards. Jobs
+  submitted while another operation runs wait in `State.queue` (FIFO, droppable
+  from the view); the active operation streams byte-level progress through
+  `fetch::set_progress_handler` into `State.progress`, `actions::cancel_active`
+  cooperatively cancels it, and finished operations are recorded in the capped
+  `State.operations` history rendered by the operations panel. Doctor
   data is filesystem-only and captured with each snapshot.
 - `src/view.rs` — header, independently scrollable tool sidebar, detail card
   (requirement input, Install / Set as user default / Pin to project / Doctor /

@@ -15,6 +15,8 @@ ovm outdated                # lifecycle status for pinned/installed tools
 ovm bench node              # shim latency benchmark
 ovm cache list              # cached artifacts/metadata and reference state
 ovm cache verify            # checksum-verify referenced cached artifacts
+ovm verify --all            # executables/provenance/checksums per install
+ovm migrate                 # read-only report for nvm/pyenv/asdf/mise presence
 ls ~/.ovm/installs          # installed tool versions
 cat ~/.ovm/config.toml      # user defaults
 cat ovm.lock                # project lockfile
@@ -30,7 +32,9 @@ cat ~/.ovm/installs/node/*/.ovm-provenance.toml  # install provenance
 | `not installed` on exec  | `ovm install <tool>@<resolved-version>`                          |
 | state in wrong place     | `OVM_HOME` env override; `ovm doctor` shows the root in use      |
 | missing rustfmt/clippy   | `ovm component add rustfmt clippy --toolchain <version>`         |
-| corrupt/partial install  | reinstall the exact version; staged activation keeps incomplete extraction hidden, preserves the replaced directory during activation and recovers interrupted backups |
+| corrupt/partial install  | `ovm repair` removes staging residue, recovers interrupted backups and recreates shims; reinstall versions it still reports broken |
+| missing provenance warnings | `ovm verify` warnings affect reinstalls/auditing only; errors mean the install cannot execute |
+| wrong versions after nvm/pyenv/asdf/mise | `ovm migrate <manager>` lists shell hooks that shadow ovm shims |
 | stale/corrupt cache      | `ovm cache verify`, then `ovm cache prune --yes` or `ovm cache clean --yes` after reviewing the plan |
 | offline/corporate mirror | use `OVM_OFFLINE=1` with a warmed metadata/artifact cache for direct archive runtimes or `OVM_MIRROR=<origin>`   |
 
@@ -45,6 +49,7 @@ ovm prune --yes              # destructive; review the dry-run first
 ovm cache prune --dry-run
 ovm cache prune --yes        # deletes unreferenced runtime archives
 ovm cache clean --yes        # deletes runtime archives + refreshable metadata
+ovm repair                   # shims + staging residue + corrupt cache cleanup
 ovm lock
 ovm sync
 ```

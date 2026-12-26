@@ -32,6 +32,35 @@ See `docs/02-features.md` for the command table. Contract details:
   `--json`; `clean` and `prune` are plan-only unless `--yes` is passed.
 - On Windows, `ovm setup --apply-path` writes `$OVM_HOME/windows-user-path.backup`
   before updating the user PATH; `--restore-path` writes the backup back.
+- `ovm verify` reports errors (missing executables — the install is unusable)
+  separately from warnings (missing provenance or corrupt cached artifacts,
+  which only affect reinstalls and auditing) and exits nonzero on errors.
+- `ovm repair` recreates shims, removes interrupted `.tmp-*` staging
+  directories, recovers or drops `.backup-*` directories depending on whether
+  the final install survived, removes checksum-corrupt cache artifacts and
+  broken symlink shims, then reports installations that still need reinstall.
+- `ovm migrate [nvm|pyenv|asdf|mise]` is strictly read-only: it reports
+  versions installed by other managers, shell startup hooks that take PATH
+  precedence over ovm shims, project pin files ovm already reads and the
+  equivalent `ovm install` commands.
+- `ovm shell tool@version …` starts `$SHELL` with the resolved install `bin`
+  directories prepended to PATH; `ovm exec tool@version [args…]` runs a single
+  command against an explicit version. Both bypass pin resolution.
+- Runtime variants are `+<variant>` suffixes on versions: Python free-threaded
+  builds install as `python@3.13+freethreaded` (a distinct ABI and install
+  directory — plain requirements never select them) and Java image types as
+  `java@21.0.5+jre` or `+jdk`. Variant-aware filtering applies to remote
+  resolution: a requirement without a variant never matches a variant build.
+- `OVM_RUST_COMPONENTS` is a comma-separated list of extra rustup components
+  installed alongside the default `rustfmt`/`clippy` set at toolchain install
+  time.
+- Downloads report byte-level progress through the progress handler (bytes
+  received and transfer rate), surfaced in the TUI status line and the desktop
+  operations panel.
+- `ls-remote` annotates versions with upstream metadata where published:
+  Node.js release dates and LTS codenames, GitHub-backed runtimes (Python,
+  Kotlin, Bun, Deno) publish dates and accurate prerelease flags; the TUI
+  stable filter uses those flags instead of string heuristics.
 - `OVM_MIRROR` rewrites download origins while preserving paths;
   `OVM_OFFLINE=1` forbids uncached downloads.
 - Exit codes: `0` success, `1` usage/resolution/exec failure.
