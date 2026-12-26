@@ -275,6 +275,62 @@ fn cancellable_status(
     }
 }
 
+fn format_bytes(bytes: u64) -> String {
+    const UNITS: &[&str] = &["B", "KiB", "MiB", "GiB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} {}", UNITS[unit])
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
+    }
+}
+
+/// Wait for a curl download while reporting byte-level progress: the
+/// partially written temporary file is the ground truth for bytes received,
+/// and the rate comes from consecutive samples one second apart.
+fn download_with_progress(
+    command: &mut Command,
+    temporary: &Path,
+    file_name: &str,
+) -> FetchResult<std::process::ExitStatus> {
+    let mut child = command
+        .spawn()
+        .map_err(|e| io_error("failed to start download", e))?;
+    let mut last_report = std::time::Instant::now();
+    let mut last_size = 0u64;
+    loop {
+        if cancellation_requested() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error("download cancelled"));
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status),
+            Ok(None) => {
+                let size = fs::metadata(temporary).map(|meta| meta.len()).unwrap_or(0);
+                let elapsed = last_report.elapsed();
+                if elapsed >= std::time::Duration::from_secs(1) && size != last_size {
+                    let rate = (size - last_size) as f64 / elapsed.as_secs_f64();
+                    progress(format!(
+                        "downloading {file_name}: {} @ {}/s",
+                        format_bytes(size),
+                        format_bytes(rate as u64)
+                    ));
+                    last_report = std::time::Instant::now();
+                    last_size = size;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            Err(err) => return Err(io_error("failed to wait for download", err)),
+        }
+    }
+}
+
 pub fn remote_versions(tool: &str) -> FetchResult<Vec<String>> {
     let Some(runtime) = Runtime::from_tool(tool) else {
         return Err(error(format!("no remote version provider for `{tool}`")));
@@ -292,6 +348,140 @@ pub fn remote_versions(tool: &str) -> FetchResult<Vec<String>> {
         Runtime::Bun => bun_versions(),
         Runtime::Deno => deno_versions(),
         Runtime::Ruby => ruby_versions(),
+    }
+}
+
+/// A remote version annotated with whatever release metadata the upstream
+/// index publishes. Fields are absent rather than guessed when the upstream
+/// does not provide them.
+#[derive(Clone, Debug, Serialize)]
+pub struct RemoteVersion {
+    pub version: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    pub prerelease: bool,
+}
+
+impl RemoteVersion {
+    fn heuristic(version: String) -> Self {
+        let prerelease = version.contains('-');
+        Self {
+            version,
+            date: None,
+            label: None,
+            prerelease,
+        }
+    }
+}
+
+fn node_version_info() -> FetchResult<Vec<RemoteVersion>> {
+    let body = download_string("https://nodejs.org/dist/index.json")?;
+    let releases: Vec<NodeRelease> = serde_json::from_str(&body)
+        .map_err(|e| error(format!("invalid Node.js release index: {e}")))?;
+    Ok(releases
+        .into_iter()
+        .map(|release| {
+            let version = release.version.trim_start_matches('v').to_string();
+            let label = match &release.lts {
+                serde_json::Value::String(codename) => Some(format!("LTS {codename}")),
+                _ => None,
+            };
+            RemoteVersion {
+                prerelease: version.contains('-'),
+                version,
+                date: release.date,
+                label,
+            }
+        })
+        .collect())
+}
+
+fn github_version_info(
+    repo: &str,
+    per_page: usize,
+    pages: usize,
+    version_of: impl Fn(&GithubRelease) -> Option<String>,
+) -> FetchResult<Vec<RemoteVersion>> {
+    let mut versions = Vec::new();
+    for release in github_releases(repo, per_page, pages)? {
+        if let Some(version) = version_of(&release) {
+            versions.push(RemoteVersion {
+                version,
+                date: release.published_at.clone(),
+                label: None,
+                prerelease: release.prerelease,
+            });
+        }
+    }
+    versions.sort_by(|a, b| compare_versions(&b.version, &a.version));
+    let mut seen = std::collections::HashSet::new();
+    versions.retain(|version| seen.insert(version.version.clone()));
+    Ok(versions)
+}
+
+fn python_version_info() -> FetchResult<Vec<RemoteVersion>> {
+    let mut versions = Vec::new();
+    for release in python_releases(3)? {
+        for asset in &release.assets {
+            if let Some(version) = parse_cpython_asset_version_variant(&asset.name) {
+                versions.push(RemoteVersion {
+                    prerelease: release.prerelease,
+                    version,
+                    date: release.published_at.clone(),
+                    label: None,
+                });
+            }
+        }
+    }
+    versions.sort_by(|a, b| compare_versions(&b.version, &a.version));
+    let mut seen = std::collections::HashSet::new();
+    versions.retain(|version| seen.insert(version.version.clone()));
+    Ok(versions)
+}
+
+/// Remote versions with upstream release metadata where the index provides
+/// it: Node.js dates and LTS codenames, GitHub-backed runtimes publish dates
+/// and accurate prerelease flags, Rust channel labels.
+pub fn remote_version_info(tool: &str) -> FetchResult<Vec<RemoteVersion>> {
+    let Some(runtime) = Runtime::from_tool(tool) else {
+        return Err(error(format!("no remote version provider for `{tool}`")));
+    };
+    match runtime {
+        Runtime::Node => node_version_info(),
+        Runtime::Python => python_version_info(),
+        Runtime::Kotlin => github_version_info("JetBrains/kotlin", 30, 3, kotlin_release_version),
+        Runtime::Bun => github_version_info("oven-sh/bun", 30, 2, |release| {
+            release.tag_name.strip_prefix("bun-v").map(str::to_string)
+        }),
+        Runtime::Deno => github_version_info("denoland/deno", 30, 2, |release| {
+            let tag = release.tag_name.trim_start_matches('v');
+            (release.tag_name.starts_with('v')
+                && tag.chars().next().is_some_and(|c| c.is_ascii_digit())
+                && release
+                    .assets
+                    .iter()
+                    .any(|asset| asset.name.starts_with("deno-") && asset.name.ends_with(".zip")))
+            .then(|| tag.to_string())
+        }),
+        Runtime::Rust => Ok(remote_versions(tool)?
+            .into_iter()
+            .map(|version| {
+                let label = matches!(version.as_str(), "stable" | "beta" | "nightly")
+                    .then(|| "channel".to_string());
+                RemoteVersion {
+                    version,
+                    date: None,
+                    label,
+                    prerelease: false,
+                }
+            })
+            .collect()),
+        _ => Ok(remote_versions(tool)?
+            .into_iter()
+            .map(RemoteVersion::heuristic)
+            .collect()),
     }
 }
 
@@ -313,6 +503,17 @@ pub fn resolve_remote(tool: &str, req: &str) -> FetchResult<String> {
             Ok(normalized)
         };
     }
+    if runtime == Runtime::Java
+        && let Some((base, variant)) = normalized.split_once('+')
+    {
+        if !matches!(variant, "jdk" | "jre") {
+            return Err(error(format!(
+                "unsupported Java image variant `{variant}`; use +jdk or +jre"
+            )));
+        }
+        let resolved = resolve_remote(tool, base)?;
+        return Ok(format!("{resolved}+{variant}"));
+    }
     if looks_exact(&normalized) && normalized != "latest" {
         return Ok(normalized);
     }
@@ -320,13 +521,19 @@ pub fn resolve_remote(tool: &str, req: &str) -> FetchResult<String> {
     if normalized == "latest" {
         return versions
             .iter()
+            .filter(|version| !version.contains('+'))
             .find(|version| !version.contains('-'))
             .or_else(|| versions.first())
             .cloned()
             .ok_or_else(|| error(format!("no remote {} versions found", runtime.canonical())));
     }
+    let requested_variant = normalized.split_once('+').map(|(_, variant)| variant);
     versions
         .into_iter()
+        .filter(|version| match requested_variant {
+            Some(variant) => version.split_once('+').map(|(_, found)| found) == Some(variant),
+            None => !version.contains('+'),
+        })
         .filter(|version| normalized.contains('-') || !version.contains('-'))
         .filter(|version| satisfies_req(version, &normalized))
         .max_by(|a, b| compare_versions(a, b))
@@ -357,6 +564,15 @@ fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
         (Ok(a), Ok(b)) => a.cmp(&b),
         _ => a.cmp(b),
     }
+}
+
+/// Remove duplicate versions regardless of adjacency: variants such as
+/// `3.13.1+freethreaded` compare equal to their plain core, so a stable
+/// numeric sort does not reliably place identical strings next to each other
+/// for `dedup` to work.
+fn dedup_versions(versions: &mut Vec<String>) {
+    let mut seen = std::collections::HashSet::new();
+    versions.retain(|version| seen.insert(version.clone()));
 }
 
 pub fn install(paths: &OpenVmPaths, tool: &str, version: &str) -> FetchResult<PathBuf> {
@@ -463,7 +679,7 @@ fn commit_staged_install(staging: &Path, dir: &Path) -> FetchResult<()> {
     Ok(())
 }
 
-fn install_present(paths: &OpenVmPaths, runtime: Runtime, version: &str) -> bool {
+pub fn install_present(paths: &OpenVmPaths, runtime: Runtime, version: &str) -> bool {
     let dir = paths.install_dir(runtime.canonical(), version);
     match runtime {
         Runtime::Rust => rustup_installed(paths, version),
@@ -714,15 +930,17 @@ fn install_rust(paths: &OpenVmPaths, version: &str, dir: &Path) -> FetchResult<(
         )));
     }
     let mut component_command = Command::new(rustup_bin(paths));
+    component_command.args(["component", "add", "rustfmt", "clippy"]);
+    for extra in std::env::var("OVM_RUST_COMPONENTS")
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|component| !component.is_empty())
+    {
+        component_command.arg(extra);
+    }
     component_command
-        .args([
-            "component",
-            "add",
-            "rustfmt",
-            "clippy",
-            "--toolchain",
-            version,
-        ])
+        .args(["--toolchain", version])
         .env("RUSTUP_HOME", rustup_home(paths))
         .env("CARGO_HOME", cargo_home(paths));
     let components = cancellable_status(&mut component_command, "rustup component install");
@@ -878,13 +1096,23 @@ fn install_kotlin(paths: &OpenVmPaths, version: &str, dir: &Path) -> FetchResult
 }
 
 fn adoptium_package(version: &str, os: &str, arch: &str) -> FetchResult<AdoptiumPackage> {
+    let (version, image_type) = match version.split_once('+') {
+        Some((core, "jre")) => (core, "jre"),
+        Some((core, "jdk")) => (core, "jdk"),
+        Some((_, variant)) => {
+            return Err(error(format!(
+                "unsupported Java image variant `{variant}`; use +jdk or +jre"
+            )));
+        }
+        None => (version, "jdk"),
+    };
     let feature = java_feature(version)
         .parse::<u32>()
         .map_err(|_| error(format!("invalid Java feature version `{version}`")))?;
     let extension = if cfg!(windows) { ".zip" } else { ".tar.gz" };
     if java_exact_parts(version).is_none() {
         let url = format!(
-            "https://api.adoptium.net/v3/assets/latest/{feature}/hotspot?architecture={arch}&heap_size=normal&image_type=jdk&jvm_impl=hotspot&os={os}&vendor=eclipse"
+            "https://api.adoptium.net/v3/assets/latest/{feature}/hotspot?architecture={arch}&heap_size=normal&image_type={image_type}&jvm_impl=hotspot&os={os}&vendor=eclipse"
         );
         let body = download_string(&url)?;
         let releases: Vec<AdoptiumRelease> = serde_json::from_str(&body)
@@ -903,7 +1131,7 @@ fn adoptium_package(version: &str, os: &str, arch: &str) -> FetchResult<Adoptium
     let next_feature = feature + 1;
     let range = format!("%5B{feature}%2C{next_feature}%29");
     let url = format!(
-        "https://api.adoptium.net/v3/assets/version/{range}?architecture={arch}&heap_size=normal&image_type=jdk&jvm_impl=hotspot&os={os}&vendor=eclipse&release_type=ga&page_size=100&sort_method=DATE&sort_order=DESC"
+        "https://api.adoptium.net/v3/assets/version/{range}?architecture={arch}&heap_size=normal&image_type={image_type}&jvm_impl=hotspot&os={os}&vendor=eclipse&release_type=ga&page_size=100&sort_method=DATE&sort_order=DESC"
     );
     let body = download_string(&url)?;
     let releases: Vec<AdoptiumVersionedRelease> = serde_json::from_str(&body)
@@ -1706,7 +1934,11 @@ fn download_file_once(url: &str, destination: &Path) -> FetchResult<()> {
         .args(["-fL", "--retry", "3", "--connect-timeout", "20", "-o"])
         .arg(&temporary)
         .arg(&effective_url);
-    let status = match cancellable_status(&mut command, "download") {
+    let file_name = destination
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "archive".to_string());
+    let status = match download_with_progress(&mut command, &temporary, &file_name) {
         Ok(status) => status,
         Err(err) => {
             let _ = fs::remove_file(&temporary);
@@ -2124,6 +2356,8 @@ struct NodeRelease {
     version: String,
     #[serde(default)]
     lts: serde_json::Value,
+    #[serde(default)]
+    date: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -2139,6 +2373,10 @@ struct GithubRelease {
     tag_name: String,
     #[serde(default)]
     assets: Vec<GithubAsset>,
+    #[serde(default)]
+    published_at: Option<String>,
+    #[serde(default)]
+    prerelease: bool,
 }
 
 #[derive(Deserialize)]
@@ -2190,14 +2428,26 @@ fn python_versions() -> FetchResult<Vec<String>> {
     let mut versions = Vec::new();
     for release in python_releases(3)? {
         for asset in release.assets {
-            if let Some(version) = parse_cpython_asset_version(&asset.name) {
+            if let Some(version) = parse_cpython_asset_version_variant(&asset.name) {
                 versions.push(version);
             }
         }
     }
     versions.sort_by(|a, b| compare_versions(b, a));
-    versions.dedup();
+    dedup_versions(&mut versions);
     Ok(versions)
+}
+
+/// Parse a python-build-standalone asset into a version, keeping the
+/// free-threaded variant distinct as `<version>+freethreaded` so plain
+/// installs never resolve to a different ABI.
+fn parse_cpython_asset_version_variant(asset_name: &str) -> Option<String> {
+    let version = parse_cpython_asset_version(asset_name)?;
+    if asset_name.contains("-freethreaded-install_only") {
+        Some(format!("{version}+freethreaded"))
+    } else {
+        Some(version)
+    }
 }
 
 fn rust_versions() -> FetchResult<Vec<String>> {
@@ -2260,11 +2510,26 @@ fn parse_cpython_asset_version(asset_name: &str) -> Option<String> {
 
 fn python_asset(version: &str) -> FetchResult<GithubAsset> {
     let target = python_target_triple()?;
+    let (core, variant) = version
+        .split_once('+')
+        .map_or((version, ""), |(core, variant)| (core, variant));
+    if !matches!(variant, "" | "freethreaded") {
+        return Err(error(format!(
+            "unsupported Python variant `{variant}`; use +freethreaded"
+        )));
+    }
+    // The variant is a suffix on the archive name rather than part of the
+    // target triple: `<target>-freethreaded-install_only.tar.gz` versus
+    // `<target>-install_only.tar.gz`. Exact suffix matching keeps plain
+    // installs from ever selecting a free-threaded build.
+    let suffix = if variant == "freethreaded" {
+        format!("{target}-freethreaded-install_only.tar.gz")
+    } else {
+        format!("{target}-install_only.tar.gz")
+    };
     for release in python_releases(5)? {
         for asset in release.assets {
-            if asset.name.starts_with(&format!("cpython-{version}+"))
-                && asset.name.contains(target)
-                && asset.name.ends_with("install_only.tar.gz")
+            if asset.name.starts_with(&format!("cpython-{core}+")) && asset.name.ends_with(&suffix)
             {
                 return Ok(asset);
             }
@@ -2280,6 +2545,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn dedup_versions_handles_interleaved_variant_duplicates() {
+        let mut versions = vec![
+            "3.13.1+freethreaded".to_string(),
+            "3.13.1".to_string(),
+            "3.13.1+freethreaded".to_string(),
+            "3.13.1".to_string(),
+        ];
+        versions.sort_by(|a, b| compare_versions(b, a));
+        dedup_versions(&mut versions);
+        assert_eq!(versions.len(), 2);
+    }
+
+    #[test]
+    fn formats_byte_quantities() {
+        assert_eq!(format_bytes(512), "512 B");
+        assert_eq!(format_bytes(2048), "2.0 KiB");
+        assert_eq!(format_bytes(45 * 1024 * 1024), "45.0 MiB");
+    }
+
+    #[test]
     fn parses_checksum_lines() {
         let contents = "abc  node-v22.tar.gz\ndef *go1.tar.gz\n";
         assert_eq!(
@@ -2287,6 +2572,31 @@ mod tests {
             Some("abc".into())
         );
         assert_eq!(parse_checksums(contents, "go1.tar.gz"), Some("def".into()));
+    }
+
+    #[test]
+    fn python_asset_version_marks_freethreaded_variant() {
+        assert_eq!(
+            parse_cpython_asset_version_variant(
+                "cpython-3.13.18+20261215-x86_64-unknown-linux-gnu-freethreaded-install_only.tar.gz"
+            ),
+            Some("3.13.18+freethreaded".to_string())
+        );
+        assert_eq!(
+            parse_cpython_asset_version_variant(
+                "cpython-3.13.18+20261215-x86_64-unknown-linux-gnu-install_only.tar.gz"
+            ),
+            Some("3.13.18".to_string())
+        );
+    }
+
+    #[test]
+    fn adoptium_rejects_unknown_image_variant_before_network() {
+        let result = adoptium_package("21.0.5+server", "linux", "x64");
+        match result {
+            Err(error) => assert!(error.to_string().contains("unsupported Java image variant")),
+            Ok(_) => panic!("invalid Java variant should fail before any network access"),
+        }
     }
 
     #[test]

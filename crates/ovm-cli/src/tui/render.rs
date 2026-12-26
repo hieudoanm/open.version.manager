@@ -233,18 +233,41 @@ fn draw_remote(frame: &mut Frame, area: Rect, app: &App) {
             } else {
                 Style::default()
             };
-            Row::new(vec![(*version).clone()]).style(style)
+            let mut annotations = Vec::new();
+            if let Some(label) = &version.label {
+                annotations.push(label.clone());
+            }
+            if version.prerelease {
+                annotations.push("pre".to_string());
+            }
+            let date = version
+                .date
+                .as_deref()
+                .and_then(|date| date.get(..10))
+                .unwrap_or("")
+                .to_string();
+            Row::new(vec![version.version.clone(), date, annotations.join(" ")]).style(style)
         })
         .collect();
     let tool = app.remote_for.as_deref().unwrap_or("not loaded");
     let title = format!("Remote: {} [{}]", tool, app.remote_filter.label());
-    let table = Table::new(rows, [Constraint::Percentage(100)])
-        .header(Row::new(vec!["version"]).style(Style::default().add_modifier(Modifier::BOLD)))
-        .block(
-            Block::default()
-                .borders(Borders::ALL)
-                .title(focus_title_owned(title, app.focus == Focus::Remote)),
-        );
+    let table = Table::new(
+        rows,
+        [
+            Constraint::Percentage(50),
+            Constraint::Length(11),
+            Constraint::Percentage(39),
+        ],
+    )
+    .header(
+        Row::new(vec!["version", "date", "notes"])
+            .style(Style::default().add_modifier(Modifier::BOLD)),
+    )
+    .block(
+        Block::default()
+            .borders(Borders::ALL)
+            .title(focus_title_owned(title, app.focus == Focus::Remote)),
+    );
     frame.render_widget(table, area);
     if let Some(error) = &app.remote_error {
         let message = Paragraph::new(Line::styled(
@@ -338,6 +361,18 @@ fn draw_footer(frame: &mut Frame, area: Rect, app: &App) {
         InputMode::Search => (format!("/{}", app.input), Color::Yellow),
         InputMode::Install { tool } => (
             format!("install {tool} version requirement: {}", app.input),
+            Color::Yellow,
+        ),
+        InputMode::ConfirmInstall {
+            tool,
+            req,
+            resolved,
+            target,
+        } => (
+            format!(
+                "install {tool}@{req} → {resolved} into {}? y/n",
+                target.display()
+            ),
             Color::Yellow,
         ),
         InputMode::ConfirmUninstall { tool, version } => {

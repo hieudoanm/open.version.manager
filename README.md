@@ -25,11 +25,23 @@ from a single fast CLI.
   `ovm sync` installs exact locked versions and fails on provenance mismatch
 - `ovm cache list|verify|clean|prune` inspects, validates and reclaims the
   download cache while preserving Corepack package-manager state
+- `ovm verify` checks executables, provenance and cached checksums per install;
+  `ovm repair` recreates shims, cleans interrupted staging/backup directories,
+  recovers interrupted installs and removes corrupt cache artifacts
+- `ovm migrate nvm|pyenv|asdf|mise` produces a read-only migration report:
+  versions installed elsewhere, shell hooks that shadow ovm shims and the
+  equivalent ovm commands
+- `ovm shell node@22` opens a subshell with explicit versions first on PATH;
+  `ovm exec node@22 --version` runs a single command
+- Runtime variants install side by side: Python free-threaded builds
+  (`python@3.13+freethreaded`) and Java JRE/JDK image types (`java@21.0.5+jre`)
 - `ovm list --json`, `ovm doctor --json` and related commands provide
   machine-readable output for scripts and editors
-- `ovm tui` opens a ratatui terminal UI with remote-version browsing, filtering,
-  marked bulk uninstalls, operation progress, cooperative cancellation and a
-  doctor view
+- `ovm tui` opens a ratatui terminal UI with metadata-annotated remote-version
+  browsing (release dates, LTS labels, accurate prerelease flags), dry-run
+  install confirmation, byte-level download progress, marked bulk uninstalls,
+  cooperative cancellation and a doctor view; OVM Desktop shows the same
+  operations in a visible queue with cancellation and completion history
 - `ovm component add rustfmt clippy` manages Rust toolchain components through
   the OVM-local rustup installation
 - `ovm mcp` exposes inventory, resolution, install, sync, outdated and doctor
@@ -115,3 +127,16 @@ make check
 ```
 
 See `AGENTS.md` for agent conventions and `docs/` for the full specification.
+
+## GitHub Action
+
+```yaml
+- uses: hieudoanm/open.version.manager@master
+  with:
+    lockfile: ovm.lock
+```
+
+The composite action installs the ovm CLI from release binaries, creates
+shims, prepends them to `PATH` for later steps and runs `ovm sync` when the
+lockfile exists; extra `tool@version` specs can be installed with the
+`install` input.

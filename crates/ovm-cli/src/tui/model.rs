@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use ovm_core::{OpenVmPaths, ProjectConfig, Registry, ResolutionSource, UserConfig, resolve};
 
+use crate::fetch::RemoteVersion;
 use crate::report::{self, DoctorReport};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,14 +64,28 @@ impl RemoteFilter {
 pub enum InputMode {
     Normal,
     Search,
-    Install { tool: String },
-    ConfirmUninstall { tool: String, version: String },
-    ConfirmBulkUninstall { items: Vec<(String, String)> },
+    Install {
+        tool: String,
+    },
+    ConfirmInstall {
+        tool: String,
+        req: String,
+        resolved: String,
+        target: PathBuf,
+    },
+    ConfirmUninstall {
+        tool: String,
+        version: String,
+    },
+    ConfirmBulkUninstall {
+        items: Vec<(String, String)>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Job {
     Install { tool: String, req: String },
+    ResolveInstall { tool: String, req: String },
     Uninstall { tool: String, version: String },
     UninstallMany { items: Vec<(String, String)> },
     Remote { tool: String },
@@ -86,7 +101,12 @@ pub enum JobMessage {
     },
     Remote {
         tool: String,
-        result: Result<Vec<String>, String>,
+        result: Result<Vec<RemoteVersion>, String>,
+    },
+    InstallPlan {
+        tool: String,
+        req: String,
+        result: Result<(String, PathBuf), String>,
     },
 }
 
@@ -105,7 +125,7 @@ pub struct App {
     pub should_quit: bool,
     pub filter: String,
     pub remote_for: Option<String>,
-    pub remote_versions: Vec<String>,
+    pub remote_versions: Vec<RemoteVersion>,
     pub remote_error: Option<String>,
     pub remote_filter: RemoteFilter,
     pub show_doctor: bool,
@@ -206,15 +226,16 @@ impl App {
             .map(String::as_str)
     }
 
-    pub fn filtered_remote_versions(&self) -> Vec<&String> {
+    pub fn filtered_remote_versions(&self) -> Vec<&RemoteVersion> {
         let requirement = self.selected_row().and_then(|row| row.req.as_deref());
         self.remote_versions
             .iter()
             .filter(|version| match self.remote_filter {
                 RemoteFilter::All => true,
-                RemoteFilter::Stable => !version.contains('-'),
+                RemoteFilter::Stable => !version.prerelease,
                 RemoteFilter::Compatible => requirement.is_some_and(|req| {
-                    ovm_core::Version::parse(version).is_ok_and(|version| version.satisfies(req))
+                    ovm_core::Version::parse(&version.version)
+                        .is_ok_and(|version| version.satisfies(req))
                 }),
             })
             .collect()
@@ -223,7 +244,7 @@ impl App {
     pub fn selected_remote_version(&self) -> Option<&str> {
         self.filtered_remote_versions()
             .get(self.remote_cursor)
-            .map(|version| version.as_str())
+            .map(|version| version.version.as_str())
     }
 
     pub fn move_tool_down(&mut self) {
@@ -276,7 +297,7 @@ impl App {
         self.status = format!("remote filter: {}", self.remote_filter.label());
     }
 
-    pub fn set_remote(&mut self, tool: String, versions: Vec<String>) {
+    pub fn set_remote(&mut self, tool: String, versions: Vec<RemoteVersion>) {
         self.remote_for = Some(tool);
         self.remote_versions = versions;
         self.remote_error = None;

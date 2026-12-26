@@ -31,6 +31,17 @@
 - FR-17 Exact Java update resolution and dated Rust nightly toolchain support
 - FR-18 Windows user-PATH backup/apply/restore workflow and release targets
   for Linux ARM64/musl and Windows ARM64
+- FR-19 Installation verification with error/warning severity and repair of
+  shims, staging residue, interrupted backups and corrupt cache artifacts
+- FR-20 Read-only migration reporting for nvm, pyenv, asdf and mise
+- FR-21 Runtime variants: Python free-threaded builds and Java JRE/JDK image
+  types install side by side as `+<variant>` version suffixes
+- FR-22 `ovm shell` subshells and `ovm exec` one-off commands with explicit
+  versions; byte-level download progress in CLI, TUI and desktop
+- FR-23 Remote metadata (release dates, LTS labels, accurate prerelease
+  flags), TUI dry-run install confirmation and the desktop operation queue
+- FR-24 Composite GitHub Action for CI setup from release binaries and
+  lockfile sync
 
 ## Non-functional
 

@@ -10,6 +10,7 @@ use ovm_core::{OpenVmPaths, Registry, UserConfig};
 use crate::state::State;
 
 /// A unit of background work requested from the view.
+#[derive(Clone)]
 pub enum Job {
     /// `ovm install tool@req`
     Install { tool: String, req: String },
@@ -24,7 +25,7 @@ pub enum Job {
 }
 
 impl Job {
-    fn label(&self) -> String {
+    pub fn label(&self) -> String {
         match self {
             Self::Install { tool, req } => format!("installing {tool}@{req}"),
             Self::Uninstall { tool, version } => format!("uninstalling {tool}@{version}"),
@@ -141,28 +142,52 @@ fn run_job(paths: &OpenVmPaths, cwd: &Path, job: Job) -> Result<JobResult, Strin
     }
 }
 
-/// Queue `job` on a worker thread; the result lands via `update_if`.
+/// Queue `job` on a worker thread; the result lands via `update_if`. When
+/// another operation is active the job waits in `state.queue` and starts
+/// automatically once the active one finishes.
 pub fn spawn(state: &mut State, job: Job) {
+    if state.busy.is_some() {
+        let label = job.label();
+        state.status = format!("queued {label} ({} waiting)", state.queue.len() + 1);
+        state.queue.push(job);
+        return;
+    }
     let Some(handle) = state.handle.clone() else {
         return;
     };
-    if state.busy.is_some() {
-        return;
-    }
     let label = job.label();
     state.busy = Some(label.clone());
+    state.progress = None;
+    state.cancelling = false;
     state.status = format!("{label}…");
 
     let paths = OpenVmPaths::discover();
     let cwd = state.snapshot.cwd.clone();
+    let progress_handle = handle.clone();
     let _ = thread::Builder::new()
         .name(format!("ovm {label}"))
         .spawn(move || {
+            let operation = label.clone();
+            fetch::clear_cancellation();
+            fetch::set_progress_handler(Some(Box::new(move |message| {
+                let operation = operation.clone();
+                progress_handle.update_if(move |s, _| {
+                    if s.busy.as_deref() == Some(operation.as_str()) {
+                        s.progress = Some(message.clone());
+                    }
+                    true
+                });
+            })));
             let result = run_job(&paths, &cwd, job);
+            fetch::set_progress_handler(None);
             handle.update_if(move |s, _| {
                 s.busy = None;
+                s.progress = None;
+                let cancelled = s.cancelling;
+                s.cancelling = false;
                 match result {
                     Ok(JobResult::Message(message)) => {
+                        s.record_operation(label.clone(), message.clone(), !cancelled);
                         s.status = message;
                         s.refresh();
                     }
@@ -171,15 +196,47 @@ pub fn spawn(state: &mut State, job: Job) {
                             s.remote = versions.into_iter().take(24).collect();
                             s.remote_for = Some(tool.clone());
                         }
-                        s.status = format!("remote versions loaded for {tool}");
+                        let message = format!("remote versions loaded for {tool}");
+                        s.record_operation(label.clone(), message.clone(), true);
+                        s.status = message;
                     }
                     Err(error) => {
-                        s.status = format!("error: {error}");
+                        let message = if cancelled {
+                            format!("cancelled: {error}")
+                        } else {
+                            format!("error: {error}")
+                        };
+                        s.record_operation(label.clone(), message.clone(), false);
+                        s.status = message.clone();
                     }
+                }
+                if let Some(next) = match s.queue.is_empty() {
+                    true => None,
+                    false => Some(s.queue.remove(0)),
+                } {
+                    spawn(s, next);
                 }
                 true
             });
         });
+}
+
+/// Ask the active operation to stop; downloads and subprocesses terminate at
+/// the next cancellation checkpoint.
+pub fn cancel_active(state: &mut State) {
+    if state.busy.is_some() {
+        fetch::request_cancellation();
+        state.cancelling = true;
+        state.status = "cancellation requested".to_string();
+    }
+}
+
+/// Drop a queued job before it starts, by index into `state.queue`.
+pub fn remove_queued(state: &mut State, index: usize) {
+    if index < state.queue.len() {
+        let job = state.queue.remove(index);
+        state.status = format!("removed queued {}", job.label());
+    }
 }
 
 /// Re-read the snapshot synchronously (Refresh button).

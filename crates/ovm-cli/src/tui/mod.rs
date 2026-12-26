@@ -69,6 +69,22 @@ pub fn run(paths: &OpenVmPaths, cwd: &Path) -> io::Result<()> {
                         app.log(format!("{prefix}: {error}"));
                     }
                 },
+                model::JobMessage::InstallPlan { tool, req, result } => match result {
+                    Ok((resolved, target)) => {
+                        app.status = format!("resolved {tool}@{req} → {resolved}");
+                        app.log(format!("resolved {tool}@{req} → {resolved}"));
+                        app.mode = model::InputMode::ConfirmInstall {
+                            tool,
+                            req,
+                            resolved,
+                            target,
+                        };
+                    }
+                    Err(error) => {
+                        app.status = format!("error: {error}");
+                        app.log(format!("resolve failed: {error}"));
+                    }
+                },
                 model::JobMessage::Remote { tool, result } => match result {
                     Ok(versions) => {
                         let count = versions.len();
@@ -96,6 +112,7 @@ fn spawn_job(app: &mut model::App, job: model::Job, tx: &mpsc::Sender<model::Job
     }
     let label = match &job {
         model::Job::Install { tool, req } => format!("installing {tool}@{req}"),
+        model::Job::ResolveInstall { tool, req } => format!("resolving {tool}@{req}"),
         model::Job::Uninstall { tool, version } => format!("uninstalling {tool}@{version}"),
         model::Job::UninstallMany { items } => format!("uninstalling {} versions", items.len()),
         model::Job::Remote { tool } => format!("loading remote {tool} versions"),
@@ -136,6 +153,18 @@ fn run_job(
     let cancelled = cancel.clone();
     let result = match job {
         model::Job::Install { tool, req } => install_tool(paths, &tool, &req, &cancel, &progress),
+        model::Job::ResolveInstall { tool, req } => {
+            let normalized = crate::fetch::Runtime::from_tool(&tool)
+                .map_or_else(|| req.clone(), |runtime| runtime.normalize(&req));
+            let result = if is_cancelled(&cancel) {
+                Err("cancelled before resolution started".to_string())
+            } else {
+                crate::fetch::resolve_remote(&tool, &normalized)
+                    .map(|resolved| (resolved.clone(), paths.install_dir(&tool, &resolved)))
+                    .map_err(|error| format!("could not resolve {tool}@{req}: {error}"))
+            };
+            return model::JobMessage::InstallPlan { tool, req, result };
+        }
         model::Job::Uninstall { tool, version } => {
             if is_cancelled(&cancel) {
                 Err("cancelled before uninstall started".to_string())
@@ -151,7 +180,7 @@ fn run_job(
             let result = if is_cancelled(&cancel) {
                 Err("cancelled before remote query started".to_string())
             } else {
-                crate::fetch::remote_versions(&tool)
+                crate::fetch::remote_version_info(&tool)
                     .map_err(|error| format!("list remote {tool} versions: {error}"))
             };
             return model::JobMessage::Remote { tool, result };

@@ -16,6 +16,10 @@
 | `ovm upgrade <tool> [req]` | Install the newest version compatible with the selected requirement |
 | `ovm upgrade --all` | Upgrade every pinned or installed tool |
 | `ovm prune [--dry-run] [--yes]` | Remove versions not referenced by the current project, user defaults or aliases; dry-run unless `--yes` is explicit |
+| `ovm verify [tool@ver…] [--all]` | Check executables, provenance and cached-artifact checksums; errors are unusable installs, warnings affect reinstalls only |
+| `ovm repair` | Recreate shims, remove interrupted staging directories, recover or drop interrupted-install backups, delete corrupt cache artifacts and broken shims, then report anything still needing reinstall |
+| `ovm migrate [nvm\|pyenv\|asdf\|mise]` | Read-only migration report: installed versions, conflicting shell hooks, project pins ovm already reads and equivalent ovm commands |
+| `ovm shell <tool@ver>…` | Open a subshell with the explicit versions first on PATH |
 | `ovm cache list` | Show cached artifacts and metadata, size and provenance references |
 | `ovm cache verify` | Verify checksum-backed cached artifacts against install provenance |
 | `ovm cache clean [--yes]` | Remove runtime archives and refreshable metadata after explicit confirmation; preserves Corepack state |
@@ -36,8 +40,9 @@
 | `ovm exec <tool@ver> [args…]` | Run an explicit version (`run` alias) |
 | `ovm shim <tool> [args…]` | Hidden: shim dispatch entrypoint |
 
-`list`, `ls-remote`, `current`, `which`, `doctor`, `outdated`, `plugins` and
-`bench` accept the global `--json` flag for machine-readable output.
+`list`, `ls-remote`, `current`, `which`, `doctor`, `outdated`, `plugins`,
+`bench`, `verify`, `repair`, `migrate` and cache inspection accept the global
+`--json` flag for machine-readable output.
 
 ## Runtime installers
 
@@ -46,15 +51,19 @@
   Corepack cache under `$OVM_HOME/cache/corepack` unless `COREPACK_HOME` is set
 - Go: official `go.dev` archives + `dl.google.com` SHA-256 verification
 - Python 3: `python-build-standalone` install-only archives + GitHub asset
-  SHA-256 digest verification
+  SHA-256 digest verification. Free-threaded builds are a distinct variant:
+  `python@3.13+freethreaded` installs into its own directory and plain
+  requirements never select it
 - Rust: OVM-local `rustup` bootstrap and toolchain installation; `stable`,
   `beta`, `nightly`, dated channels such as `nightly-2024-01-01` and numeric
   toolchains are supported. New installs request the `rustfmt` and `clippy`
-  components; components can be managed explicitly with `ovm component`.
+  components; components can be managed explicitly with `ovm component`, and
+  `OVM_RUST_COMPONENTS` names extra components to install with new toolchains.
 - Java: Adoptium (Temurin) JDK archives via the Adoptium API with SHA-256
   verification. Feature requirements such as `java@21` resolve to the newest
   exact OpenJDK update in that feature line (for example `21.0.13.1`), and
-  exact updates can be pinned directly.
+  exact updates can be pinned directly. The image type is a variant suffix:
+  `java@21.0.5+jre` installs the smaller JRE instead of the default JDK.
 - Kotlin: `kotlin-compiler` archives from JetBrains GitHub releases with
   SHA-256 digest verification
 - Bun: single-binary `bun-<os>-<arch>.zip` archives from oven-sh/bun GitHub
@@ -129,7 +138,26 @@ Node/npm/npx/Corepack, Python/pip, Go, Java, Kotlin, Bun, Deno and Rust.
 
 OVM Desktop provides the native tool browser, install/remove/pin actions,
 on-demand remote versions, independently scrolling sidebar/detail panes and a
-doctor view backed by the same diagnostic report as the CLI/TUI.
+doctor view backed by the same diagnostic report as the CLI/TUI. Background
+operations form a visible queue: the active operation shows byte-level
+download progress with a Cancel button, additional jobs queue FIFO and can be
+dropped before they start, and finished operations remain visible in a capped
+history with their outcomes.
+
+## GitHub Action
+
+The repository root is itself a composite GitHub Action, so CI can install
+ovm and exact locked runtimes without a separate setup repository:
+
+```yaml
+- uses: hieudoanm/open.version.manager@master
+  with:
+    lockfile: ovm.lock   # default; `ovm sync` runs when it exists
+    install: node@22     # optional extra specs
+```
+
+The action installs the CLI from release binaries, creates shims, prepends
+them to `PATH` for subsequent steps and syncs the lockfile when present.
 
 ## Plugins
 
