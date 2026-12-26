@@ -7,6 +7,12 @@ pub fn handle_key(app: &mut App, code: KeyCode) -> Option<Job> {
         InputMode::Normal => normal_key(app, code),
         InputMode::Search => search_key(app, code),
         InputMode::Install { tool } => install_key(app, code, &tool),
+        InputMode::ConfirmInstall {
+            tool,
+            req: _,
+            resolved,
+            target: _,
+        } => confirm_install_key(app, code, &tool, &resolved),
         InputMode::ConfirmUninstall { tool, version } => {
             confirm_uninstall_key(app, code, &tool, &version)
         }
@@ -33,7 +39,14 @@ fn normal_key(app: &mut App, code: KeyCode) -> Option<Job> {
                 app.remote_for.clone(),
                 app.selected_remote_version().map(str::to_string),
             ) {
-                return Some(Job::Install { tool, req: version });
+                let target = app.paths.install_dir(&tool, &version);
+                app.mode = InputMode::ConfirmInstall {
+                    req: version.clone(),
+                    resolved: version,
+                    target,
+                    tool,
+                };
+                return None;
             }
             app.status = "no remote version selected; press v to load versions".to_string();
         }
@@ -170,7 +183,7 @@ fn install_key(app: &mut App, code: KeyCode, tool: &str) -> Option<Job> {
                 app.status = "install cancelled: empty version requirement".to_string();
                 None
             } else {
-                Some(Job::Install {
+                Some(Job::ResolveInstall {
                     tool: tool.to_string(),
                     req,
                 })
@@ -182,6 +195,24 @@ fn install_key(app: &mut App, code: KeyCode, tool: &str) -> Option<Job> {
         }
         KeyCode::Char(ch) => {
             app.input.push(ch);
+            None
+        }
+        _ => None,
+    }
+}
+
+fn confirm_install_key(app: &mut App, code: KeyCode, tool: &str, resolved: &str) -> Option<Job> {
+    match code {
+        KeyCode::Char('y') | KeyCode::Enter => {
+            app.mode = InputMode::Normal;
+            Some(Job::Install {
+                tool: tool.to_string(),
+                req: resolved.to_string(),
+            })
+        }
+        KeyCode::Char('n') | KeyCode::Esc => {
+            app.mode = InputMode::Normal;
+            app.status = "install cancelled".to_string();
             None
         }
         _ => None,

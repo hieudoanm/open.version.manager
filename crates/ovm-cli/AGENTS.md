@@ -32,6 +32,10 @@
   by human output, `--json`, the TUI, desktop and MCP.
 - `src/mcp.rs` — stdio MCP server with `Content-Length` framing and
   inventory/current/install/sync/outdated/doctor tools.
+- `src/verify.rs` — `ovm verify`/`ovm repair`: executable/provenance/checksum
+  verification with error/warning severity, staging/backup cleanup, corrupt
+  cache removal and shim recovery. `src/migrate.rs` — read-only migration
+  reporting for nvm/pyenv/asdf/mise (never modifies anything).
 - `src/tui/` — ratatui terminal UI behind the default `tui` feature: pure
   snapshot/state in `model.rs`, key handling in `input.rs`, rendering in
   `render.rs`, terminal lifecycle, remote browsing/filtering, marked bulk

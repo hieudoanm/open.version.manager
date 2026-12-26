@@ -1,0 +1,63 @@
+name: Setup OVM
+description: >-
+  Install the ovm CLI, create runtime shims and optionally install exact
+  runtime versions from ovm.lock.
+author: hieudoanm
+branding:
+  icon: box
+  color: blue
+
+inputs:
+  release:
+    description: ovm release tag to install (for example v0.0.1); "latest" uses the newest release
+    required: false
+    default: latest
+  sync:
+    description: Run `ovm sync` to install exact versions when the lockfile exists
+    required: false
+    default: 'true'
+  lockfile:
+    description: Path to the ovm.lock file, relative to the workspace
+    required: false
+    default: ovm.lock
+  install:
+    description: Extra tool@version specs to install after syncing, separated by spaces
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Install the ovm CLI
+      shell: bash
+      env:
+        RELEASE: ${{ inputs.release }}
+      run: "${{ github.action_path }}/scripts/install.sh --cli"
+
+    - name: Create shims and expose them on PATH
+      shell: bash
+      run: |
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        "$HOME/.local/bin/ovm" setup
+        echo "$HOME/.ovm/shims" >> "$GITHUB_PATH"
+
+    - name: Sync runtimes from the lockfile
+      shell: bash
+      if: ${{ inputs.sync == 'true' }}
+      env:
+        LOCKFILE: ${{ inputs.lockfile }}
+      run: |
+        if [ -f "$LOCKFILE" ]; then
+          (cd "$(dirname "$LOCKFILE")" && "$HOME/.local/bin/ovm" sync)
+        else
+          echo "no lockfile at $LOCKFILE; skipping ovm sync"
+        fi
+
+    - name: Install extra runtime specs
+      shell: bash
+      if: ${{ inputs.install != '' }}
+      env:
+        SPECS: ${{ inputs.install }}
+      run: |
+        # shellcheck disable=SC2086
+        "$HOME/.local/bin/ovm" install $SPECS

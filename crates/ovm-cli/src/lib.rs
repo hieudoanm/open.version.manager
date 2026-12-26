@@ -4,9 +4,11 @@
 pub mod cache;
 pub mod fetch;
 pub mod mcp;
+pub mod migrate;
 pub mod report;
 #[cfg(feature = "tui")]
 mod tui;
+pub mod verify;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -201,6 +203,21 @@ pub enum Commands {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Verify installations, provenance, checksums and shims
+    Verify {
+        /// `tool@version` specs to verify; omit with --all for every install
+        specs: Vec<String>,
+        /// Verify every installed version
+        #[arg(long)]
+        all: bool,
+    },
+    /// Recreate shims, clean interrupted installs and remove corrupt cache files
+    Repair,
+    /// Report how to migrate from another version manager (read-only)
+    Migrate {
+        /// Manager to inspect: nvm, pyenv, asdf or mise; omit to inspect all
+        manager: Option<String>,
+    },
     /// Install exact versions recorded in ovm.lock
     Sync {
         /// Print the lockfile installation plan without downloading
@@ -252,6 +269,12 @@ pub enum Commands {
         tool: String,
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
+    },
+    /// Open a subshell with explicit tool versions first on PATH
+    Shell {
+        /// `tool@version` specs or alternating `tool version` pairs
+        #[arg(required = true)]
+        specs: Vec<String>,
     },
     /// Run a tool with an explicit version (`ovm exec node@22 --version`)
     #[command(alias = "run")]
@@ -403,6 +426,9 @@ pub fn run(cli: Cli) -> ExitCode {
         } => cmd_upgrade(&paths, &cwd, &tools, all, dry_run),
         Commands::Cache { action } => cmd_cache(&paths, action, json),
         Commands::Prune { yes, dry_run } => cmd_prune(&paths, &cwd, yes, dry_run),
+        Commands::Verify { specs, all } => cmd_verify(&paths, &specs, all, json),
+        Commands::Repair => cmd_repair(&paths, json),
+        Commands::Migrate { manager } => cmd_migrate(&cwd, manager.as_deref(), json),
         Commands::Sync { dry_run } => cmd_sync(&paths, &cwd, dry_run),
         Commands::Component { action } => cmd_component(&paths, &cwd, action),
         Commands::Current { tool } => cmd_current(&paths, &cwd, &tool, json),
@@ -417,6 +443,7 @@ pub fn run(cli: Cli) -> ExitCode {
         Commands::Tui => cmd_tui(&paths, &cwd),
         Commands::Shim { tool, args } => cmd_shim(&paths, &cwd, &tool, &args),
         Commands::Exec { args } => cmd_exec(&paths, &args),
+        Commands::Shell { specs } => cmd_shell(&paths, &specs),
     }
 }
 
@@ -1026,7 +1053,7 @@ fn cmd_ls_remote(tool: Option<&str>, json: bool) -> ExitCode {
     let mut failed = false;
     let mut output = serde_json::Map::new();
     for tool in &tools {
-        match fetch::remote_versions(tool) {
+        match fetch::remote_version_info(tool) {
             Ok(versions) => {
                 if json {
                     output.insert((*tool).to_string(), serde_json::json!(versions));
@@ -1036,7 +1063,28 @@ fn cmd_ls_remote(tool: Option<&str>, json: bool) -> ExitCode {
                     println!("{tool}:");
                 }
                 for version in versions.iter().take(50) {
-                    println!("{version}");
+                    let mut annotations = Vec::new();
+                    if let Some(label) = &version.label {
+                        annotations.push(label.clone());
+                    }
+                    if version.prerelease {
+                        annotations.push("prerelease".to_string());
+                    }
+                    let date = version
+                        .date
+                        .as_deref()
+                        .and_then(|date| date.get(..10))
+                        .unwrap_or("");
+                    if annotations.is_empty() && date.is_empty() {
+                        println!("{}", version.version);
+                    } else {
+                        println!(
+                            "{:<24} {:<10} {}",
+                            version.version,
+                            date,
+                            annotations.join(" ")
+                        );
+                    }
                 }
                 if versions.len() > 50 {
                     println!("… {} more", versions.len() - 50);
@@ -1329,6 +1377,223 @@ fn cmd_prune(paths: &OpenVmPaths, cwd: &Path, yes: bool, dry_run: bool) -> ExitC
     } else {
         ExitCode::SUCCESS
     }
+}
+
+fn cmd_verify(paths: &OpenVmPaths, specs: &[String], all: bool, json: bool) -> ExitCode {
+    let registry = registry(paths).unwrap_or_default();
+    let rows = if all || specs.is_empty() {
+        verify::verify_all(paths).rows
+    } else {
+        let mut rows = Vec::new();
+        for spec in specs {
+            let parsed = if spec.contains('@') {
+                parse_spec(spec)
+            } else {
+                Err(format!(
+                    "missing version for `{spec}`; use {spec}@<version>"
+                ))
+            };
+            match parsed {
+                Ok((tool, req)) => {
+                    let tool = canonical_tool(&registry, &tool);
+                    let req = expand_user_alias(paths, &tool, &req);
+                    let available = installed_versions(paths, &tool);
+                    let version = select_installed(&req, &available);
+                    rows.push(verify::verify_install(paths, &tool, &version));
+                }
+                Err(error) => {
+                    eprintln!("ovm: {error}");
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+        rows
+    };
+    let report = verify::VerifyReport { rows };
+    let healthy = report.healthy();
+    if json {
+        return match report::print_json(&report) {
+            Ok(()) => {
+                if healthy {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::FAILURE
+                }
+            }
+            Err(error) => {
+                eprintln!("ovm: failed to encode JSON: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if report.rows.is_empty() {
+        println!("no installations to verify");
+        return ExitCode::SUCCESS;
+    }
+    for row in &report.rows {
+        if row.healthy() {
+            println!("ok       {}@{}", row.tool, row.version);
+        } else {
+            println!("broken   {}@{}", row.tool, row.version);
+        }
+        for error in &row.errors {
+            println!("         error:   {error}");
+        }
+        for warning in &row.warnings {
+            println!("         warning: {warning}");
+        }
+    }
+    let broken = report.rows.iter().filter(|row| !row.healthy()).count();
+    println!(
+        "verified: {} ok, {} broken",
+        report.rows.len() - broken,
+        broken
+    );
+    if healthy {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+fn cmd_repair(paths: &OpenVmPaths, json: bool) -> ExitCode {
+    let registry = registry(paths).unwrap_or_default();
+    let report = verify::repair(paths, &all_shim_executables(&registry));
+    if json {
+        return match report::print_json(&report) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("ovm: failed to encode JSON: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    for path in &report.staging_removed {
+        println!("removed interrupted staging {}", path.display());
+    }
+    for path in &report.backups_recovered {
+        println!("recovered interrupted install {}", path.display());
+    }
+    for path in &report.backups_removed {
+        println!("removed superseded backup {}", path.display());
+    }
+    for path in &report.corrupt_cache_removed {
+        println!("removed corrupt cache file {}", path.display());
+    }
+    for path in &report.broken_shims_removed {
+        println!("removed broken shim {}", path.display());
+    }
+    if report.shims_recreated {
+        println!("recreated shims in {}", paths.shims_dir().display());
+    } else {
+        eprintln!("ovm: failed to recreate shims");
+    }
+    if report.broken_installs.is_empty() {
+        println!("no broken installations remain");
+    } else {
+        println!("broken installations requiring reinstall:");
+        for row in &report.broken_installs {
+            println!("  {}@{}", row.tool, row.version);
+            for error in &row.errors {
+                println!("    - {error}");
+            }
+        }
+    }
+    if !report.changed() && report.broken_installs.is_empty() {
+        println!("nothing to repair");
+    }
+    if report.shims_recreated {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+fn print_migration(report: &migrate::MigrationReport) {
+    println!("manager: {}", report.manager);
+    if !report.detected {
+        println!("  not detected on this machine");
+        return;
+    }
+    if report.installs.is_empty() {
+        println!("  no installed versions found");
+    }
+    for install in &report.installs {
+        println!(
+            "  {} versions: {}",
+            install.tool,
+            install.versions.join(", ")
+        );
+    }
+    if !report.shell_hooks.is_empty() {
+        println!("  shell startup files that hook {}:", report.manager);
+        for file in &report.shell_hooks {
+            println!("    {}", file.display());
+        }
+        println!("  these hooks take PATH precedence over ovm shims; remove them after migrating");
+    }
+    if !report.project_pins.is_empty() {
+        println!("  project pin files ovm already reads:");
+        for file in &report.project_pins {
+            println!("    {}", file.display());
+        }
+    }
+    if !report.suggested_commands.is_empty() {
+        println!("  equivalent ovm commands:");
+        for command in &report.suggested_commands {
+            println!("    {command}");
+        }
+    }
+    println!("  nothing was modified; this report is read-only");
+}
+
+fn cmd_migrate(cwd: &Path, manager: Option<&str>, json: bool) -> ExitCode {
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+        eprintln!("ovm: HOME is not set");
+        return ExitCode::FAILURE;
+    };
+    let names: Vec<String> = match manager {
+        Some(name) => {
+            if !migrate::MANAGERS.contains(&name) {
+                eprintln!(
+                    "ovm: unknown manager `{name}`; expected one of {}",
+                    migrate::MANAGERS.join(", ")
+                );
+                return ExitCode::FAILURE;
+            }
+            vec![name.to_string()]
+        }
+        None => migrate::MANAGERS
+            .iter()
+            .map(|name| name.to_string())
+            .collect(),
+    };
+    let reports: Vec<migrate::MigrationReport> = names
+        .iter()
+        .filter_map(|name| migrate::detect(name, &home, cwd))
+        .collect();
+    if json {
+        return match report::print_json(&reports) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("ovm: failed to encode JSON: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    let mut first = true;
+    for migration in &reports {
+        if !first {
+            println!();
+        }
+        first = false;
+        print_migration(migration);
+    }
+    if reports.iter().all(|migration| !migration.detected) {
+        println!();
+        println!("no other version managers detected");
+    }
+    ExitCode::SUCCESS
 }
 
 fn cmd_sync(paths: &OpenVmPaths, cwd: &Path, dry_run: bool) -> ExitCode {
@@ -1798,6 +2063,89 @@ fn cmd_exec(paths: &OpenVmPaths, exec_args: &[String]) -> ExitCode {
         Ok(status) => exit_status(status),
         Err(error) => {
             eprintln!("ovm: {tool}@{version} is not installed or cannot run: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn cmd_shell(paths: &OpenVmPaths, spec_args: &[String]) -> ExitCode {
+    let registry = match registry(paths) {
+        Ok(registry) => registry,
+        Err(error) => {
+            eprintln!("ovm: failed to load plugins: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let specs = match parse_install_specs(spec_args) {
+        Ok(specs) => specs,
+        Err(error) => {
+            eprintln!("ovm: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let mut bin_dirs: Vec<PathBuf> = Vec::new();
+    for (requested_tool, req) in &specs {
+        let tool = canonical_tool(&registry, requested_tool);
+        let Some(plugin) = registry.find(&tool) else {
+            eprintln!("ovm: no plugin provides `{tool}`");
+            return ExitCode::FAILURE;
+        };
+        let Some(primary) = plugin.executables.first() else {
+            eprintln!("ovm: plugin `{tool}` declares no executables");
+            return ExitCode::FAILURE;
+        };
+        let req = expand_user_alias(paths, &tool, req);
+        let available = installed_versions(paths, &tool);
+        let version = select_installed(&req, &available);
+        match fetch::executable_path(paths, &tool, &version, primary) {
+            Ok(executable) => {
+                if let Some(parent) = executable.parent()
+                    && !bin_dirs.contains(&parent.to_path_buf())
+                {
+                    bin_dirs.push(parent.to_path_buf());
+                }
+            }
+            Err(error) => {
+                eprintln!("ovm: {tool}@{version} is not installed or cannot run: {error}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| {
+        if cfg!(windows) {
+            "powershell".to_string()
+        } else {
+            "/bin/sh".to_string()
+        }
+    });
+    let separator = if cfg!(windows) { ";" } else { ":" };
+    let existing = std::env::var("PATH").unwrap_or_default();
+    let prefix = bin_dirs
+        .iter()
+        .map(|dir| dir.display().to_string())
+        .collect::<Vec<_>>()
+        .join(separator);
+    let path = if existing.is_empty() {
+        prefix
+    } else {
+        format!("{prefix}{separator}{existing}")
+    };
+    println!(
+        "ovm: starting {shell} with {} on PATH; exit the shell to leave",
+        specs
+            .iter()
+            .map(|(tool, req)| format!("{tool}@{req}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
+    match std::process::Command::new(&shell)
+        .env("PATH", path)
+        .env("OVM_SHELL", "1")
+        .status()
+    {
+        Ok(status) => exit_status(status),
+        Err(error) => {
+            eprintln!("ovm: failed to start shell `{shell}`: {error}");
             ExitCode::FAILURE
         }
     }

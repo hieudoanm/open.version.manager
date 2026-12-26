@@ -79,6 +79,46 @@ fn rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
 }
 
 #[test]
+fn operation_history_is_capped_and_ordered() {
+    let mut state = fixture_state();
+    for index in 0..25 {
+        state.record_operation(
+            format!("operation {index}"),
+            format!("outcome {index}"),
+            index % 2 == 0,
+        );
+    }
+    assert_eq!(state.operations.len(), 20);
+    assert_eq!(
+        state.operations.first().map(|op| op.label.as_str()),
+        Some("operation 5")
+    );
+    assert_eq!(
+        state.operations.last().map(|op| op.label.as_str()),
+        Some("operation 24")
+    );
+}
+
+#[test]
+fn operations_panel_renders_active_queued_and_completed() {
+    let mut state = fixture_state();
+    state.busy = Some("installing node@22".into());
+    state.progress = Some("downloading node.tar.gz: 12.0 MiB @ 4.0 MiB/s".into());
+    state.queue.push(ovm_desktop::actions::Job::Uninstall {
+        tool: "node".into(),
+        version: "20.18.1".into(),
+    });
+    state.record_operation(
+        "installing python@3.13".into(),
+        "installed python@3.13.1".into(),
+        true,
+    );
+    let kit = theme::linear_kit(false);
+    let tree = view::view(&state, &kit);
+    let _ = tree;
+}
+
+#[test]
 fn theme_modes_cycle() {
     assert_eq!(ThemeMode::System.cycle(), ThemeMode::Light);
     assert_eq!(ThemeMode::Light.cycle(), ThemeMode::Dark);
