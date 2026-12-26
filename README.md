@@ -1,11 +1,25 @@
-# open.version.manager
+<p align="center">
+  <img src="assets/branding/png/logo.png" width="96" alt="OpenVM logo" />
+</p>
 
-**OpenVM** — a dev tool and runtime version manager written in Rust. Install,
-pin and switch versions of Node.js, Python, Go, Rust and other developer tools
-from a single fast CLI.
+<h1 align="center">open.version.manager</h1>
 
-- Landing site: <https://hieudoanm.github.io/open.version.manager/>
-- License: MIT
+<p align="center">
+  <strong>OpenVM</strong> — a dev tool and runtime version manager written in Rust.<br />
+  Install, pin and switch versions of Node.js, Python, Go, Rust and other
+  developer tools from a single fast CLI.
+</p>
+
+<p align="center">
+  <a href="https://hieudoanm.github.io/open.version.manager/">Landing site</a> ·
+  <a href="https://github.com/hieudoanm/open.version.manager/releases/tag/latest">Releases</a> ·
+  License: MIT
+</p>
+
+<p align="center">
+  <img src=".github/assets/ovm-cli.gif" width="720"
+    alt="ovm CLI demo: inventory, node@22 install with byte-level progress, user pin, shim dispatch and doctor" />
+</p>
 
 ## What it does
 
@@ -55,6 +69,39 @@ from a single fast CLI.
   initial/experimental; OVM Desktop is packaged as a macOS `.app` distributed
   in per-architecture DMGs
 
+## Interfaces
+
+### Terminal UI — `ovm tui`
+
+Remote-version browsing with release dates and LTS labels, dry-run install
+confirmation, byte-level download progress, marked bulk uninstalls,
+cooperative cancellation and a doctor view:
+
+<p align="center">
+  <img src=".github/assets/ovm-tui.gif" width="720"
+    alt="ovm tui demo: tool navigation and remote version browsing" />
+</p>
+
+### OVM Desktop
+
+The native macOS console over the same core: tool browser, install/remove/pin
+actions, a visible operation queue with cancellation and completion history,
+and a doctor view.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)"
+      srcset="packages/apps/desktop/rune/e2e/screenshots/dark/01-overview.png" />
+    <source media="(prefers-color-scheme: light)"
+      srcset="packages/apps/desktop/rune/e2e/screenshots/light/01-overview.png" />
+    <img width="720" alt="OVM Desktop: tool sidebar and detail pane"
+      src="packages/apps/desktop/rune/e2e/screenshots/dark/01-overview.png" />
+  </picture>
+</p>
+
+The demo GIFs are generated with [vhs](https://github.com/charmbracelet/vhs);
+regenerate them with `.github/assets/record.sh`.
+
 ## Repository layout
 
 ```text
@@ -73,10 +120,14 @@ open.version.manager/
 ## Quick start
 
 ```sh
-cargo install --path crates/ovm-cli --bin ovm   # or use a release binary
+# install the CLI (and OVM Desktop on macOS) from the latest release;
+# use --cli for the CLI only, or build from source with
+# cargo install --path crates/ovm-cli --bin ovm
+curl -fsSL https://raw.githubusercontent.com/hieudoanm/open.version.manager/master/scripts/install.sh | bash
+
 export PATH="$HOME/.ovm/shims:$PATH"        # once, in your shell profile
 
-ovm setup                                   # create shims; add the printed PATH line once
+ovm setup                                   # create shims
 ovm doctor
 ovm tui                                     # optional interactive UI
 ovm install node 22                         # node@22 also works
