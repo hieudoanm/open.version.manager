@@ -7,9 +7,8 @@
   "packageRules": [
     {
       "groupName": "rune",
-      "matchPackageNames": [
-        "rune",
-        "rune-kit"
+      "matchSourceUrls": [
+        "https://github.com/anomalyco/rune"
       ]
     }
   ]
