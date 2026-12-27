@@ -59,6 +59,9 @@
   toolchains are supported. New installs request the `rustfmt` and `clippy`
   components; components can be managed explicitly with `ovm component`, and
   `OVM_RUST_COMPONENTS` names extra components to install with new toolchains.
+  When the nearest `rust-toolchain.toml` declares `components` or `targets`
+  (for example `wasm32-unknown-unknown`), installs provision them into the
+  toolchain exactly like rustup would, and failure to do so fails the install.
 - Java: Adoptium (Temurin) JDK archives via the Adoptium API with SHA-256
   verification. Feature requirements such as `java@21` resolve to the newest
   exact OpenJDK update in that feature line (for example `21.0.13.1`), and

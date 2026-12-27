@@ -211,20 +211,52 @@ impl ProjectConfig {
 }
 
 fn parse_rust_toolchain_toml(text: &str) -> Option<String> {
-    text.lines().find_map(|line| {
-        let line = line.split('#').next()?.trim();
-        let (key, value) = line.split_once('=')?;
-        if key.trim() != "channel" {
-            return None;
+    parse_rust_toolchain_spec(text).channel
+}
+
+/// Full `[toolchain]` spec from a `rust-toolchain.toml`: channel plus the
+/// components and targets rustup itself would provision for the project.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RustToolchainSpec {
+    pub channel: Option<String>,
+    pub components: Vec<String>,
+    pub targets: Vec<String>,
+}
+
+pub fn parse_rust_toolchain_spec(text: &str) -> RustToolchainSpec {
+    #[derive(Deserialize, Default)]
+    struct File {
+        #[serde(default)]
+        toolchain: Toolchain,
+    }
+    #[derive(Deserialize, Default)]
+    struct Toolchain {
+        channel: Option<String>,
+        #[serde(default)]
+        components: Vec<String>,
+        #[serde(default)]
+        targets: Vec<String>,
+    }
+    let Ok(file) = toml::from_str::<File>(text) else {
+        return RustToolchainSpec::default();
+    };
+    RustToolchainSpec {
+        channel: file.toolchain.channel,
+        components: file.toolchain.components,
+        targets: file.toolchain.targets,
+    }
+}
+
+/// Nearest `rust-toolchain.toml` spec walking up from `dir`, if any.
+pub fn discover_rust_toolchain_spec(dir: &Path) -> Option<RustToolchainSpec> {
+    for ancestor in dir.ancestors() {
+        let path = ancestor.join("rust-toolchain.toml");
+        if path.is_file() {
+            let text = std::fs::read_to_string(path).ok()?;
+            return Some(parse_rust_toolchain_spec(&text));
         }
-        Some(
-            value
-                .trim()
-                .trim_matches('"')
-                .trim_matches('\'')
-                .to_string(),
-        )
-    })
+    }
+    None
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -240,6 +272,36 @@ pub enum ConfigError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rust_toolchain_spec_parses_channel_components_targets() {
+        let spec = parse_rust_toolchain_spec(
+            r#"
+[toolchain]
+channel = "1.101.0"
+components = ["rustfmt", "clippy"]
+targets = ["wasm32-unknown-unknown", "wasm32-wasip2"]
+"#,
+        );
+        assert_eq!(spec.channel.as_deref(), Some("1.101.0"));
+        assert_eq!(spec.components, vec!["rustfmt", "clippy"]);
+        assert_eq!(
+            spec.targets,
+            vec!["wasm32-unknown-unknown", "wasm32-wasip2"]
+        );
+    }
+
+    #[test]
+    fn rust_toolchain_spec_tolerates_missing_sections_and_garbage() {
+        let spec = parse_rust_toolchain_spec("[toolchain]\nchannel = \"stable\"");
+        assert_eq!(spec.channel.as_deref(), Some("stable"));
+        assert!(spec.components.is_empty());
+        assert!(spec.targets.is_empty());
+        assert_eq!(
+            parse_rust_toolchain_spec("not toml at all"),
+            RustToolchainSpec::default()
+        );
+    }
 
     #[test]
     fn user_config_roundtrip() {

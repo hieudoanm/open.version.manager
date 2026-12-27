@@ -985,6 +985,61 @@ fn install_rust(paths: &OpenVmPaths, version: &str, dir: &Path) -> FetchResult<(
             eprintln!("ovm: warning: failed to install rustfmt/clippy for Rust {version}: {err}")
         }
     }
+    // Honor the nearest rust-toolchain.toml like rustup itself would: the
+    // channel selects the toolchain (already resolved by the pin), and its
+    // components/targets are provisioned into it. Unlike the rustfmt/clippy
+    // convenience defaults above, a spec the project declares is a hard
+    // requirement — a missing target breaks the project build anyway.
+    if let Ok(cwd) = std::env::current_dir()
+        && let Some(spec) = ovm_core::config::discover_rust_toolchain_spec(&cwd)
+    {
+        let mut declared = spec.components.clone();
+        declared.retain(|component| component != "rustfmt" && component != "clippy");
+        if !declared.is_empty() {
+            progress(format!(
+                "adding rust-toolchain.toml components: {}",
+                declared.join(" ")
+            ));
+            let mut command = Command::new(rustup_bin(paths));
+            command.arg("component").arg("add");
+            for component in &declared {
+                command.arg(component);
+            }
+            command
+                .args(["--toolchain", version])
+                .env("RUSTUP_HOME", rustup_home(paths))
+                .env("CARGO_HOME", cargo_home(paths));
+            let status = cancellable_status(&mut command, "rustup component add")?;
+            if !status.success() {
+                return Err(error(format!(
+                    "rustup failed to add rust-toolchain.toml components ({}) for Rust {version}",
+                    declared.join(" ")
+                )));
+            }
+        }
+        if !spec.targets.is_empty() {
+            progress(format!(
+                "adding rust-toolchain.toml targets: {}",
+                spec.targets.join(" ")
+            ));
+            let mut command = Command::new(rustup_bin(paths));
+            command.arg("target").arg("add");
+            for target in &spec.targets {
+                command.arg(target);
+            }
+            command
+                .args(["--toolchain", version])
+                .env("RUSTUP_HOME", rustup_home(paths))
+                .env("CARGO_HOME", cargo_home(paths));
+            let status = cancellable_status(&mut command, "rustup target add")?;
+            if !status.success() {
+                return Err(error(format!(
+                    "rustup failed to add rust-toolchain.toml targets ({}) for Rust {version}",
+                    spec.targets.join(" ")
+                )));
+            }
+        }
+    }
     fs::create_dir_all(dir).map_err(|e| io_error("failed to record Rust install", e))?;
     write_provenance(dir, "rust", version, Vec::new())
 }
