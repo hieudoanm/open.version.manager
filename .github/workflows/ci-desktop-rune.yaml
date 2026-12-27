@@ -34,13 +34,16 @@ concurrency:
 jobs:
   quality:
     name: Quality
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: packages/apps/desktop/rune
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
+
+      - name: Install Linux system dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake libx11-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libwayland-dev wayland-protocols
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -55,8 +58,6 @@ jobs:
         run: OVM_HOME="$RUNNER_TEMP/ovm" cargo test --locked
       - name: Build
         run: cargo build --locked
-      - name: Package macOS app
-        run: ./scripts/package-app.sh
 
   build:
     name: Build ${{ matrix.target }}
