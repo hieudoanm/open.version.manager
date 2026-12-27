@@ -17,7 +17,7 @@ path = "src/main.rs"
 # git revision and the app carries its own Cargo.lock).
 [dependencies]
 rune = { git = "https://github.com/anomalyco/rune", rev = "e3a2ea82b95a36639dd9df1c651995c42626541b" }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "7156dc80e9f3153fdf832194d4322c9d568cf474", default-features = false, features = ["shell-layout", "table", "extra-widgets"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "e3a2ea82b95a36639dd9df1c651995c42626541b", default-features = false, features = ["shell-layout", "table", "extra-widgets"] }
 ovm-core = { path = "../../../../crates/ovm-core" }
 ovm-cli = { path = "../../../../crates/ovm-cli", default-features = false }
 toml = "=1.2.3"
