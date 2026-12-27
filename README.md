@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <img src=".github/assets/ovm-cli.gif" width="720"
+  <img src="assets/demo/ovm-cli.gif" width="720"
     alt="ovm CLI demo: inventory, node@22 install with byte-level progress, user pin, shim dispatch and doctor" />
 </p>
 
@@ -84,7 +84,7 @@ confirmation, byte-level download progress, marked bulk uninstalls,
 cooperative cancellation and a doctor view:
 
 <p align="center">
-  <img src=".github/assets/ovm-tui.gif" width="720"
+  <img src="assets/demo/ovm-tui.gif" width="720"
     alt="ovm tui demo: tool navigation and remote version browsing" />
 </p>
 
@@ -106,7 +106,7 @@ and a doctor view.
 </p>
 
 The demo GIFs are generated with [vhs](https://github.com/charmbracelet/vhs);
-regenerate them with `.github/assets/record.sh`.
+regenerate them with `assets/demo/record.sh`.
 
 ## Repository layout
 
