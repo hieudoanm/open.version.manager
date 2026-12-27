@@ -136,4 +136,13 @@ jobs:
         run: |
           tag="${{ inputs.tag }}"
           [ -n "$tag" ] || tag="v$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)"/\1/')"
+          # Rolling tags such as "latest" are replaced wholesale: assets and
+          # the tag ref must track the ref this run built, so delete any
+          # existing release and tag first.
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release delete "$tag" --yes
+          fi
+          if [ -n "$(git ls-remote --tags origin "refs/tags/$tag")" ]; then
+            git push origin ":refs/tags/$tag"
+          fi
           gh release create "$tag" dist/* --title "$tag" --generate-notes --latest
