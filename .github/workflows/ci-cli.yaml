@@ -28,8 +28,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  cli-quality:
-    name: CLI - Quality
+  quality:
+    name: Quality
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -52,30 +52,80 @@ jobs:
           OVM_HOME="$RUNNER_TEMP/ovm" ./target/debug/ovm doctor
           OVM_HOME="$RUNNER_TEMP/ovm" ./target/debug/ovm plugins
 
-  windows-quality:
-    name: CLI - Windows Quality
-    runs-on: windows-latest
+  build:
+    name: Build ${{ matrix.target }}
+    needs: quality
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+            asset: ovm-x86_64-unknown-linux-gnu
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+            asset: ovm-x86_64-unknown-linux-musl
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+            asset: ovm-aarch64-unknown-linux-gnu
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
+            asset: ovm-aarch64-unknown-linux-musl
+          - target: aarch64-apple-darwin
+            os: macos-latest
+            asset: ovm-aarch64-apple-darwin
+          - target: x86_64-apple-darwin
+            os: macos-latest
+            asset: ovm-x86_64-apple-darwin
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            asset: ovm-x86_64-pc-windows-msvc.exe
+          - target: aarch64-pc-windows-msvc
+            os: windows-11-arm
+            asset: ovm-aarch64-pc-windows-msvc.exe
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy, rustfmt
+          targets: ${{ matrix.target }}
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2.9.3
-      - name: Check formatting
-        run: cargo fmt --all -- --check
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Test
+        with:
+          key: ${{ matrix.target }}
+      # The repository rust-toolchain.toml overrides the toolchain installed
+      # above, so targets must be added explicitly through rustup (which
+      # respects the override) — otherwise only host-target builds work.
+      - name: Install cross target
+        run: rustup target add ${{ matrix.target }}
+      - name: Install musl linker
+        if: contains(matrix.target, 'linux-musl')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+      - name: Build ovm
+        run: cargo build -p ovm-cli --release --locked --target ${{ matrix.target }}
+      - name: Test (Windows)
+        if: runner.os == 'Windows'
         run: cargo test --workspace
         env:
           OVM_HOME: ${{ runner.temp }}\ovm-test
-      - name: Smoke test
+      - name: Stage asset
+        shell: bash
         run: |
-          cargo build -p ovm-cli
-          $env:OVM_HOME = "${{ runner.temp }}\ovm-smoke"
-          ./target/debug/ovm.exe doctor
-          ./target/debug/ovm.exe plugins
-          ./target/debug/ovm.exe cache list
+          mkdir -p dist
+          binary="target/${{ matrix.target }}/release/ovm"
+          case "${{ matrix.target }}" in
+            *windows*) binary="${binary}.exe" ;;
+          esac
+          cp "$binary" "dist/${{ matrix.asset }}"
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ${{ matrix.asset }}
+          path: dist/${{ matrix.asset }}
+          if-no-files-found: error
+          retention-days: 7

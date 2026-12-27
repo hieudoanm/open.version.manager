@@ -123,9 +123,12 @@ ovm mcp                    # stdio MCP server
 
 ## Cutting a release
 
-Releases are built by the manually dispatched `CI / Release` workflow, which
-compiles all targets in parallel, generates `SHA256SUMS` and creates the
-GitHub release:
+Binary artifacts are produced continuously: `CI / CLI` compiles every CLI
+target and `CI / Desktop / Rune` packages the desktop app on each master
+push, both uploading artifacts. The manually dispatched `CI / Release`
+workflow only collects the newest green artifacts — preferring runs at the
+HEAD sha, falling back to the most recent successful run on the default
+branch — generates `SHA256SUMS` and creates the GitHub release:
 
 ```sh
 scripts/release.sh            # tag "latest" from the default branch
@@ -133,11 +136,13 @@ scripts/release.sh v0.1.0     # a versioned tag
 ```
 
 The rolling `latest` tag is the channel consumed by `scripts/install.sh`,
-`ovm self-update` and the composite GitHub Action. Cross-compilation targets
-are installed explicitly in the workflow because the repository
-`rust-toolchain.toml` overrides the toolchain that action targets are added
-to; do not remove that step. macOS runner capacity dominates the wall-clock
-time — expect roughly 45 minutes per release.
+`ovm self-update` and the composite GitHub Action. Because the release job
+only collects and publishes, it completes in minutes — but the artifacts it
+needs must exist first, so a release immediately after a push still waits on
+that push's CI runs. Cross-compilation targets are installed explicitly in
+the CI build matrix because the repository `rust-toolchain.toml` overrides
+the toolchain that action targets are added to; do not remove that step.
+macOS runner capacity dominates CI wall-clock time.
 
 ## Repository layout
 

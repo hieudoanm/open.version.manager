@@ -1,4 +1,4 @@
-name: CI / Desktop Rune
+name: CI / Desktop / Rune
 
 permissions:
   contents: read
@@ -32,8 +32,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  desktop-quality:
-    name: Desktop - Quality
+  quality:
+    name: Quality
     runs-on: macos-latest
     defaults:
       run:
@@ -58,8 +58,9 @@ jobs:
       - name: Package macOS app
         run: ./scripts/package-app.sh
 
-  rune-build:
-    name: Rune - Build ${{ matrix.target }}
+  build:
+    name: Build ${{ matrix.target }}
+    needs: quality
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     strategy:
