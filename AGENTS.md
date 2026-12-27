@@ -36,7 +36,7 @@ static-export landing site.
   `packages/landing/public/` is generated output, never hand-edit.
 - `docs/` — numbered spec series `00-overview` … `12-operations`.
 - `.github/workflows/` — `ci-cli.yaml` (CLI gate incl. Windows quality),
-  `ci-desktop.yaml` (desktop gate), `ci-landing.yaml` (landing + Pages deploy),
+  `ci-desktop-rune.yaml` (desktop gate), `ci-landing.yaml` (landing + Pages deploy),
   `ci-release.yaml` (binary/DMG releases), `ci-windows-runtime.yaml` (manual
   real-host Windows runtime matrix).
 - `scripts/` — reserved for install/release helpers.

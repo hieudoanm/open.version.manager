@@ -54,14 +54,6 @@ jobs:
             os: windows-11-arm
             asset: ovm-aarch64-pc-windows-msvc.exe
             component: ovm
-          - target: aarch64-apple-darwin
-            os: macos-latest
-            asset: ovm-desktop-aarch64-apple-darwin.dmg
-            component: ovm-desktop
-          - target: x86_64-apple-darwin
-            os: macos-latest
-            asset: ovm-desktop-x86_64-apple-darwin.dmg
-            component: ovm-desktop
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
@@ -85,25 +77,15 @@ jobs:
       - name: Build ovm
         if: matrix.component == 'ovm'
         run: cargo build -p ovm-cli --release --target ${{ matrix.target }}
-      - name: Build OVM Desktop
-        if: matrix.component == 'ovm-desktop'
-        run: cargo build --manifest-path packages/apps/desktop/rune/Cargo.toml --release --locked --target ${{ matrix.target }}
-      - name: Package OVM Desktop.app
-        if: matrix.component == 'ovm-desktop'
-        run: packages/apps/desktop/rune/scripts/package-app.sh ${{ matrix.target }}
       - name: Stage asset
         shell: bash
         run: |
           mkdir -p dist
-          if [ "${{ matrix.component }}" = "ovm-desktop" ]; then
-            cp "packages/apps/desktop/rune/target/dist/ovm-desktop-${{ matrix.target }}.dmg" "dist/${{ matrix.asset }}"
-          else
-            binary="target/${{ matrix.target }}/release/ovm"
-            case "${{ matrix.target }}" in
-              *windows*) binary="${binary}.exe" ;;
-            esac
-            cp "$binary" "dist/${{ matrix.asset }}"
-          fi
+          binary="target/${{ matrix.target }}/release/ovm"
+          case "${{ matrix.target }}" in
+            *windows*) binary="${binary}.exe" ;;
+          esac
+          cp "$binary" "dist/${{ matrix.asset }}"
       - name: Upload artifact
         uses: actions/upload-artifact@v7.0.2
         with:
@@ -122,6 +104,26 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - name: Download desktop artifacts (ci-desktop-rune)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          sha="${{ github.sha }}"
+          run_id=""
+          for i in $(seq 1 60); do
+            run_id=$(gh api "repos/${{ github.repository }}/actions/workflows/ci-desktop-rune.yaml/runs?head_sha=${sha}&per_page=20" \
+              --jq '[.workflow_runs[] | select(.status == "completed" and .conclusion == "success")][0].id // empty' || true)
+            [ -n "$run_id" ] && break
+            sleep 30
+          done
+          if [ -z "$run_id" ]; then
+            echo "No successful ci-desktop-rune run for ${sha}" >&2
+            exit 1
+          fi
+          gh api "repos/${{ github.repository }}/actions/runs/${run_id}/artifacts?per_page=100" \
+            --jq '.artifacts[].name' | while read -r name; do
+              case "$name" in ovm-desktop-*) gh run download "${run_id}" --name "$name" --dir dist ;; esac
+            done
       - name: Checksums
         working-directory: dist
         shell: bash
