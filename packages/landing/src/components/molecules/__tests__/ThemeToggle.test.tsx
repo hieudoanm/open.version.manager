@@ -26,7 +26,9 @@ describe('ThemeToggle', () => {
     document.documentElement.setAttribute('data-theme', LIGHT_THEME);
     render(<ThemeToggle />);
     fireEvent.click(screen.getByRole('button', { name: /toggle dark mode/i }));
-    expect(document.documentElement.getAttribute('data-theme')).toBe(DARK_THEME);
+    expect(document.documentElement.getAttribute('data-theme')).toBe(
+      DARK_THEME
+    );
   });
 
   it('applies the default className and accepts a custom one', () => {

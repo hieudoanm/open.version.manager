@@ -27,6 +27,8 @@ vi.mock('node:fs', async () => {
     '/mock/md/docs/guide/sub': ['page.md'],
   };
   return {
+    existsSync: (p: string) =>
+      p in dirs || p in files || p === '/mock/docs' || p === '/mock/md/docs',
     readdirSync: (dir: string) => dirs[dir] ?? [],
     readFileSync: (p: string) => {
       if (!(p in files)) throw new Error(`ENOENT ${p}`);
@@ -42,7 +44,8 @@ describe('docs library edge branches', () => {
   beforeEach(() => {
     vi.resetModules();
     vi.doMock('node:path', async () => {
-      const actual = await vi.importActual<typeof import('node:path')>('node:path');
+      const actual =
+        await vi.importActual<typeof import('node:path')>('node:path');
       return {
         ...actual,
         join: (...parts: string[]) => parts.join('/').replace(/\/+/g, '/'),
@@ -55,9 +58,17 @@ describe('docs library edge branches', () => {
     vi.spyOn(process, 'cwd').mockReturnValue('/mock');
     const mod = await import('../docs');
     if (!('getDocPages' in mod)) return;
-    const pages = (mod as never as { getDocPages: () => {
-      slug: string; html: string; toc: { id: string }[]; text: string; title: string;
-    }[] }).getDocPages();
+    const pages = (
+      mod as never as {
+        getDocPages: () => {
+          slug: string;
+          html: string;
+          toc: { id: string }[];
+          text: string;
+          title: string;
+        }[];
+      }
+    ).getDocPages();
     expect(pages.length).toBeGreaterThan(0);
     const home = pages.find((p) => p.slug === '');
     if (home) {
