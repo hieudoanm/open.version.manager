@@ -832,16 +832,37 @@ fn install_node(paths: &OpenVmPaths, version: &str, dir: &Path) -> FetchResult<(
 fn enable_corepack(dir: &Path) {
     let bin = dir.join("bin");
     let corepack = bin.join("corepack");
-    if !corepack.is_file() {
-        eprintln!("ovm: warning: Node.js install does not bundle corepack; pnpm/yarn unavailable");
-        return;
-    }
     let current_path = std::env::var("PATH").unwrap_or_default();
+    let path = format!("{}:{current_path}", bin.display());
+    // Node.js 25+ no longer bundles corepack. Install it into the toolchain
+    // with the bundled npm so the corepack-backed pnpm/yarn shims keep working
+    // regardless of the upstream archive layout.
+    if !corepack.is_file() {
+        if offline_enabled() {
+            eprintln!(
+                "ovm: warning: Node.js install does not bundle corepack and offline mode forbids installing it; pnpm/yarn unavailable"
+            );
+            return;
+        }
+        let npm = bin.join("npm");
+        progress("installing corepack into the Node.js toolchain".to_string());
+        match Command::new(&npm)
+            .args(["install", "--global", "corepack"])
+            .env("PATH", &path)
+            .status()
+        {
+            Ok(status) if status.success() && corepack.is_file() => {}
+            _ => {
+                eprintln!("ovm: warning: failed to install corepack; pnpm/yarn unavailable");
+                return;
+            }
+        }
+    }
     match Command::new(&corepack)
         .arg("enable")
         .arg("--install-directory")
         .arg(&bin)
-        .env("PATH", format!("{}:{current_path}", bin.display()))
+        .env("PATH", &path)
         .status()
     {
         Ok(status) if status.success() => {}
