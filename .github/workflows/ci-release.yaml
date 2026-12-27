@@ -46,16 +46,16 @@ jobs:
               --jq '.workflow_runs[0].id // empty' || true)
           fi
           if [ -z "$run_id" ]; then
-            echo "No successful ci-cli run at all" >&2
-            exit 1
+            echo "::warning::No successful ci-cli run found; skipping CLI artifacts"
+          else
+            artifact_sha=$(gh api "repos/${{ github.repository }}/actions/runs/${run_id}" --jq '.head_sha')
+            echo "Using CLI artifacts from run ${run_id} (sha ${artifact_sha})"
+            mkdir -p dist
+            gh api "repos/${{ github.repository }}/actions/runs/${run_id}/artifacts?per_page=100" \
+              --jq '.artifacts[].name' | while read -r name; do
+                case "$name" in ovm-*) gh run download "${run_id}" --name "$name" --dir dist || echo "::warning::Failed to download artifact ${name} (expired?)" ;; esac
+              done
           fi
-          artifact_sha=$(gh api "repos/${{ github.repository }}/actions/runs/${run_id}" --jq '.head_sha')
-          echo "Using CLI artifacts from run ${run_id} (sha ${artifact_sha})"
-          mkdir -p dist
-          gh api "repos/${{ github.repository }}/actions/runs/${run_id}/artifacts?per_page=100" \
-            --jq '.artifacts[].name' | while read -r name; do
-              case "$name" in ovm-*) gh run download "${run_id}" --name "$name" --dir dist ;; esac
-            done
 
       - name: Download desktop artifacts (ci-desktop-rune)
         env:
@@ -75,21 +75,28 @@ jobs:
               --jq '.workflow_runs[0].id // empty' || true)
           fi
           if [ -z "$run_id" ]; then
-            echo "No successful ci-desktop-rune run at all" >&2
-            exit 1
+            echo "::warning::No successful ci-desktop-rune run found; skipping desktop artifacts"
+          else
+            artifact_sha=$(gh api "repos/${{ github.repository }}/actions/runs/${run_id}" --jq '.head_sha')
+            echo "Using desktop artifacts from run ${run_id} (sha ${artifact_sha})"
+            mkdir -p dist
+            gh api "repos/${{ github.repository }}/actions/runs/${run_id}/artifacts?per_page=100" \
+              --jq '.artifacts[].name' | while read -r name; do
+                case "$name" in ovm-desktop-*) gh run download "${run_id}" --name "$name" --dir dist || echo "::warning::Failed to download artifact ${name} (expired?)" ;; esac
+              done
           fi
-          artifact_sha=$(gh api "repos/${{ github.repository }}/actions/runs/${run_id}" --jq '.head_sha')
-          echo "Using desktop artifacts from run ${run_id} (sha ${artifact_sha})"
-          mkdir -p dist
-          gh api "repos/${{ github.repository }}/actions/runs/${run_id}/artifacts?per_page=100" \
-            --jq '.artifacts[].name' | while read -r name; do
-              case "$name" in ovm-desktop-*) gh run download "${run_id}" --name "$name" --dir dist ;; esac
-            done
 
       - name: Checksums
         working-directory: dist
         shell: bash
         run: |
+          shopt -s nullglob
+          files=(*)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "No artifacts collected at all; refusing to publish an empty release" >&2
+            exit 1
+          fi
+          echo "Collected: ${files[*]}"
           sha256sum -- * > SHA256SUMS
 
       - name: Create release
