@@ -666,9 +666,30 @@ fn recover_interrupted_install(dir: &Path) -> FetchResult<bool> {
 /// corrupt replacement never destroys the only recoverable copy. Directory
 /// replacement cannot be a single atomic rename on any supported platform, but
 /// staging keeps incomplete downloads and extractions invisible to resolution.
+/// Rename with retry: on Windows, freshly executed binaries inside the
+/// staging tree (corepack/npm invocations during install) can hold file locks
+/// briefly after process exit, and antivirus scanners compound the delay, so
+/// the first rename attempt intermittently fails with access-denied.
+fn rename_with_retry(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut attempt = 0;
+    loop {
+        match fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(error) => {
+                attempt += 1;
+                if attempt >= 5 || !cfg!(windows) {
+                    return Err(error);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(400 * attempt));
+            }
+        }
+    }
+}
+
 fn commit_staged_install(staging: &Path, dir: &Path) -> FetchResult<()> {
     if !dir.exists() {
-        return fs::rename(staging, dir).map_err(|e| io_error("failed to activate install", e));
+        return rename_with_retry(staging, dir)
+            .map_err(|e| io_error("failed to activate install", e));
     }
     let backup = dir.with_file_name(format!(
         ".{}.backup-{}",
@@ -680,9 +701,10 @@ fn commit_staged_install(staging: &Path, dir: &Path) -> FetchResult<()> {
     if backup.exists() {
         fs::remove_dir_all(&backup).map_err(|e| io_error("failed to clean install backup", e))?;
     }
-    fs::rename(dir, &backup).map_err(|e| io_error("failed to preserve existing install", e))?;
-    if let Err(err) = fs::rename(staging, dir) {
-        let _ = fs::rename(&backup, dir);
+    rename_with_retry(dir, &backup)
+        .map_err(|e| io_error("failed to preserve existing install", e))?;
+    if let Err(err) = rename_with_retry(staging, dir) {
+        let _ = rename_with_retry(&backup, dir);
         let _ = fs::remove_dir_all(staging);
         return Err(io_error("failed to activate staged install", err));
     }
