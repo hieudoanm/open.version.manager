@@ -65,6 +65,7 @@ runs:
       if: ${{ inputs.sync == 'true' }}
       env:
         LOCKFILE: ${{ inputs.lockfile }}
+        GITHUB_TOKEN: ${{ github.token }}
       run: |
         if [ -f "$LOCKFILE" ]; then
           (cd "$(dirname "$LOCKFILE")" && "$HOME/.local/bin/ovm" sync)
@@ -77,6 +78,7 @@ runs:
       if: ${{ inputs.install != '' }}
       env:
         SPECS: ${{ inputs.install }}
+        GITHUB_TOKEN: ${{ github.token }}
       run: |
         # Install spec-by-spec: `ovm install a b` means alternating
         # tool/version pairs (nvm compatibility), so a multi-tool input like

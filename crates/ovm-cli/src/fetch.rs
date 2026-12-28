@@ -2380,6 +2380,21 @@ fn download_string(url: &str) -> FetchResult<String> {
             "ovm",
         ])
         .arg(&effective_url);
+    // api.github.com rate-limits unauthenticated callers to 60 requests/hour
+    // per IP — a budget shared across every job on a hosted runner image, so
+    // python-build-standalone/uv/deno/bun release resolution 403s constantly
+    // in CI. Authenticate when a token is present (the action injects
+    // GITHUB_TOKEN); asset downloads never need it, only the API.
+    if effective_url.starts_with("https://api.github.com/")
+        && let Ok(token) = std::env::var("GITHUB_TOKEN").or_else(|_| std::env::var("GH_TOKEN"))
+    {
+        let token = token.trim();
+        if !token.is_empty() {
+            command
+                .arg("-H")
+                .arg(format!("Authorization: Bearer {token}"));
+        }
+    }
     let output = cancellable_output(&mut command, "metadata download")?;
     if !output.status.success() {
         return Err(error(format!(
