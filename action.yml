@@ -41,14 +41,19 @@ runs:
     - name: Create shims and expose them on PATH
       shell: bash
       run: |
-        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        # GITHUB_PATH entries must be native paths: bash $HOME is unix-form
+        # on Windows runners, which powershell steps cannot use.
+        native() {
+          if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else echo "$1"; fi
+        }
+        echo "$(native "$HOME/.local/bin")" >> "$GITHUB_PATH"
         "$HOME/.local/bin/ovm" setup
         # GITHUB_PATH entries prepend in order, so the last line wins.
         # cargo-home/bin holds cargo-installed binaries (wasm-bindgen, ...);
         # it must stay below the shims, because it also contains rustup
         # proxies named cargo/rustc that only work through the ovm shims.
-        echo "$HOME/.ovm/cargo-home/bin" >> "$GITHUB_PATH"
-        echo "$HOME/.ovm/shims" >> "$GITHUB_PATH"
+        echo "$(native "$HOME/.ovm/cargo-home/bin")" >> "$GITHUB_PATH"
+        echo "$(native "$HOME/.ovm/shims")" >> "$GITHUB_PATH"
 
     - name: Sync runtimes from the lockfile
       shell: bash
