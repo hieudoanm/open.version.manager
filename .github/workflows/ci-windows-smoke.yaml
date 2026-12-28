@@ -1,0 +1,73 @@
+name: CI / Windows Smoke
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - 'crates/**'
+      - 'action.yml'
+      - 'scripts/install.sh'
+      - '.github/workflows/ci-windows-smoke.yaml'
+  pull_request:
+    branches:
+      - master
+    paths:
+      - 'crates/**'
+      - 'action.yml'
+      - 'scripts/install.sh'
+      - '.github/workflows/ci-windows-smoke.yaml'
+  workflow_dispatch:
+
+concurrency:
+  group: ci-windows-smoke-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    name: Windows smoke (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - windows-latest
+          - windows-11-arm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      # Deliberately uses the release binary, not this PR's build: this job
+      # validates the end-to-end consumer experience of the action. Product
+      # fixes land here one release later, which the run history reflects.
+      - name: Set up Node.js via ovm
+        uses: hieudoanm/open.version.manager@master
+        with:
+          install: 'node rust'
+
+      - name: Shim layout
+        shell: bash
+        run: |
+          ls -la "$HOME/.ovm/shims" | head -30
+
+      - name: Node resolves through the shim (bash)
+        shell: bash
+        run: |
+          node --version
+          npm --version
+          pnpm --version
+
+      - name: Node resolves through the shim (powershell)
+        run: |
+          node --version
+          npm --version
+          pnpm --version
+
+      - name: Rust resolves through the shim
+        shell: bash
+        run: |
+          cargo --version
+          rustc --version
