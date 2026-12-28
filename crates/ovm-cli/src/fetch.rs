@@ -21,6 +21,7 @@ pub enum Runtime {
     Bun,
     Deno,
     Ruby,
+    Uv,
 }
 
 impl Runtime {
@@ -36,6 +37,7 @@ impl Runtime {
             "bun" | "bunx" => Some(Self::Bun),
             "deno" => Some(Self::Deno),
             "ruby" => Some(Self::Ruby),
+            "uv" | "uvx" => Some(Self::Uv),
             _ => None,
         }
     }
@@ -52,6 +54,7 @@ impl Runtime {
             Self::Bun => "bun",
             Self::Deno => "deno",
             Self::Ruby => "ruby",
+            Self::Uv => "uv",
         }
     }
 
@@ -72,7 +75,7 @@ impl Runtime {
             Self::Kotlin => req.trim_start_matches('v').to_string(),
             Self::Bun => req.trim_start_matches("bun-").to_string(),
             Self::Deno => req.trim_start_matches("deno-").to_string(),
-            Self::Rust | Self::Swift | Self::Ruby => req.to_string(),
+            Self::Rust | Self::Swift | Self::Ruby | Self::Uv => req.to_string(),
         }
     }
 }
@@ -358,6 +361,7 @@ pub fn remote_versions(tool: &str) -> FetchResult<Vec<String>> {
         )),
         Runtime::Bun => bun_versions(),
         Runtime::Deno => deno_versions(),
+        Runtime::Uv => uv_versions(),
         Runtime::Ruby => ruby_versions(),
     }
 }
@@ -465,6 +469,18 @@ pub fn remote_version_info(tool: &str) -> FetchResult<Vec<RemoteVersion>> {
         Runtime::Kotlin => github_version_info("JetBrains/kotlin", 30, 3, kotlin_release_version),
         Runtime::Bun => github_version_info("oven-sh/bun", 30, 2, |release| {
             release.tag_name.strip_prefix("bun-v").map(str::to_string)
+        }),
+        Runtime::Uv => github_version_info("astral-sh/uv", 30, 2, |release| {
+            (release
+                .tag_name
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_digit())
+                && release
+                    .assets
+                    .iter()
+                    .any(|asset| asset.name.starts_with("uv-") && asset.name.ends_with(".tar.gz")))
+            .then(|| release.tag_name.clone())
         }),
         Runtime::Deno => github_version_info("denoland/deno", 30, 2, |release| {
             let tag = release.tag_name.trim_start_matches('v');
@@ -619,6 +635,7 @@ pub fn install(paths: &OpenVmPaths, tool: &str, version: &str) -> FetchResult<Pa
         Runtime::Bun => install_bun(paths, version, &staging),
         Runtime::Deno => install_deno(paths, version, &staging),
         Runtime::Ruby => install_ruby(paths, version, &dir),
+        Runtime::Uv => install_uv(paths, version, &staging),
     };
     if let Err(err) = result {
         let _ = fs::remove_dir_all(&staging);
@@ -739,6 +756,7 @@ pub fn install_present(paths: &OpenVmPaths, runtime: Runtime, version: &str) -> 
         Runtime::Kotlin => executable_in_bin(&dir, "kotlinc").is_file(),
         Runtime::Bun => executable_in_bin(&dir, "bun").is_file(),
         Runtime::Deno => executable_in_bin(&dir, "deno").is_file(),
+        Runtime::Uv => executable_in_bin(&dir, "uv").is_file(),
         Runtime::Ruby => executable_in_bin(&dir, "ruby").is_file(),
         Runtime::Swift => false,
     }
@@ -1727,6 +1745,80 @@ fn deno_release(version: &str) -> FetchResult<GithubRelease> {
         .into_iter()
         .find(|release| release.tag_name == format!("v{version}"))
         .ok_or_else(|| error(format!("no Deno release found for {version}")))
+}
+
+fn uv_release(version: &str) -> FetchResult<GithubRelease> {
+    github_releases("astral-sh/uv", 30, 3)?
+        .into_iter()
+        .find(|release| release.tag_name == version)
+        .ok_or_else(|| error(format!("no uv release found for {version}")))
+}
+
+fn uv_versions() -> FetchResult<Vec<String>> {
+    Ok(github_releases("astral-sh/uv", 30, 2)?
+        .into_iter()
+        .map(|release| release.tag_name)
+        .collect())
+}
+
+fn uv_target_triple() -> FetchResult<&'static str> {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => Ok("aarch64-apple-darwin"),
+        ("macos", "x86_64") => Ok("x86_64-apple-darwin"),
+        ("linux", "aarch64") if cfg!(target_env = "musl") => Ok("aarch64-unknown-linux-musl"),
+        ("linux", "aarch64") => Ok("aarch64-unknown-linux-gnu"),
+        ("linux", "x86_64") if cfg!(target_env = "musl") => Ok("x86_64-unknown-linux-musl"),
+        ("linux", "x86_64") => Ok("x86_64-unknown-linux-gnu"),
+        ("windows", "aarch64") => Ok("aarch64-pc-windows-msvc"),
+        ("windows", "x86_64") => Ok("x86_64-pc-windows-msvc"),
+        (os, arch) => Err(error(format!("no uv archive for {os}/{arch}"))),
+    }
+}
+
+fn install_uv(paths: &OpenVmPaths, version: &str, dir: &Path) -> FetchResult<()> {
+    let release = uv_release(version)?;
+    let target = uv_target_triple()?;
+    let ext = if cfg!(windows) { "zip" } else { "tar.gz" };
+    let name = format!("uv-{target}.{ext}");
+    let asset = release
+        .assets
+        .iter()
+        .find(|asset| asset.name == name)
+        .ok_or_else(|| error(format!("no uv archive for {target}")))?;
+    let archive = paths.cache_dir().join(&asset.name);
+    download_file_once(&asset.browser_download_url, &archive)?;
+    let sums_asset = release
+        .assets
+        .iter()
+        .find(|a| a.name == format!("{name}.sha256"))
+        .ok_or_else(|| error(format!("no checksum asset for {name}")))?;
+    let digest_text = download_string(&sums_asset.browser_download_url)?;
+    let checksum = digest_text
+        .split_whitespace()
+        .next()
+        .ok_or_else(|| error(format!("malformed checksum for {name}")))?
+        .to_string();
+    verify_download(&archive, &checksum)?;
+    if cfg!(windows) {
+        extract_zip(&archive, dir)?;
+    } else {
+        extract_tar_gz(&archive, dir)?;
+    }
+    move_root_files_into_bin(dir)?;
+    require_file(
+        &executable_in_bin(dir, "uv"),
+        "uv install did not contain bin/uv",
+    )?;
+    write_provenance(
+        dir,
+        "uv",
+        version,
+        vec![install_artifact(
+            asset.name.clone(),
+            asset.browser_download_url.clone(),
+            Some(checksum),
+        )],
+    )
 }
 
 fn bun_versions() -> FetchResult<Vec<String>> {

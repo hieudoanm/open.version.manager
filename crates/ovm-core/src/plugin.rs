@@ -111,6 +111,11 @@ impl Registry {
                 ],
                 "https://www.ruby-lang.org/",
             ),
+            (
+                "uv",
+                &["uv", "uvx"],
+                "https://github.com/astral-sh/uv/releases",
+            ),
         ];
         for (name, exes, versions_url) in entries {
             registry.plugins.insert(
