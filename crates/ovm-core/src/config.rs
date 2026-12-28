@@ -150,6 +150,7 @@ impl ProjectConfig {
             (".node-version", "node"),
             (".python-version", "python"),
             (".go-version", "go"),
+            ("go.mod", "go"),
             (".rust-toolchain", "rust"),
             ("rust-toolchain.toml", "rust"),
         ];
@@ -163,6 +164,8 @@ impl ProjectConfig {
             let text = std::fs::read_to_string(&path)?;
             let req = if *file_name == "rust-toolchain.toml" {
                 parse_rust_toolchain_toml(&text)
+            } else if *file_name == "go.mod" {
+                parse_go_mod(&text)
             } else {
                 text.lines()
                     .map(str::trim)
@@ -225,6 +228,28 @@ impl ProjectConfig {
             .find(|p| p.tool == tool)
             .map(|p| p.req.as_str())
     }
+}
+
+/// Extract the Go version requirement from `go.mod`: an explicit
+/// `toolchain goX.Y.Z` directive wins over the `go 1.X` language directive,
+/// matching how the Go toolchain itself selects versions.
+fn parse_go_mod(text: &str) -> Option<String> {
+    let mut language = None;
+    for line in text.lines() {
+        let mut tokens = line.split_whitespace();
+        match tokens.next() {
+            Some("toolchain") => {
+                if let Some(version) = tokens.next() {
+                    return Some(version.trim_start_matches("go").to_owned());
+                }
+            }
+            Some("go") if language.is_none() => {
+                language = tokens.next().map(ToOwned::to_owned);
+            }
+            _ => {}
+        }
+    }
+    language
 }
 
 fn parse_rust_toolchain_toml(text: &str) -> Option<String> {
@@ -386,6 +411,26 @@ targets = ["wasm32-unknown-unknown", "wasm32-wasip2"]
         assert_eq!(cfg.get("node"), Some("22"));
         assert_eq!(cfg.get("python"), Some("~3.13"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn go_mod_is_a_project_pin() {
+        let dir = std::env::temp_dir().join(format!("ovm-gomod-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("go.mod"), "module example.com/x\n\ngo 1.27\n").unwrap();
+        let config = ProjectConfig::discover(&dir.join("sub")).unwrap();
+        let pin = config.pins.iter().find(|p| p.tool == "go").expect("go pin");
+        assert_eq!(pin.req, "1.27");
+        // a toolchain directive is more precise and wins
+        std::fs::write(
+            dir.join("go.mod"),
+            "module example.com/x\n\ngo 1.27\n\ntoolchain go1.27.5\n",
+        )
+        .unwrap();
+        let config = ProjectConfig::discover(&dir).unwrap();
+        let pin = config.pins.iter().find(|p| p.tool == "go").expect("go pin");
+        assert_eq!(pin.req, "1.27.5");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
