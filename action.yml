@@ -32,7 +32,11 @@ runs:
       shell: bash
       env:
         RELEASE: ${{ inputs.release }}
-      run: "${{ github.action_path }}/scripts/install.sh --cli"
+      run: |
+        # Windows runners resolve github.action_path with backslashes, which
+        # an unquoted expansion mangles; convert to a posix path when possible.
+        action_path="$(cygpath -u "${{ github.action_path }}" 2>/dev/null || echo "${{ github.action_path }}")"
+        "$action_path/scripts/install.sh" --cli
 
     - name: Create shims and expose them on PATH
       shell: bash
