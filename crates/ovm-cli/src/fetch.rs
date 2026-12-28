@@ -818,9 +818,7 @@ fn install_node(paths: &OpenVmPaths, version: &str, dir: &Path) -> FetchResult<(
         &executable_in_bin(dir, "node"),
         "Node.js install did not contain bin/node",
     )?;
-    if !cfg!(windows) {
-        enable_corepack(dir);
-    }
+    enable_corepack(dir);
     write_provenance(
         dir,
         "node",
@@ -831,9 +829,12 @@ fn install_node(paths: &OpenVmPaths, version: &str, dir: &Path) -> FetchResult<(
 
 fn enable_corepack(dir: &Path) {
     let bin = dir.join("bin");
-    let corepack = bin.join("corepack");
+    // corepack is a shell script on unix and a .cmd pair on Windows; resolve
+    // through the platform-aware lookup in both cases.
+    let mut corepack = platform_executable_path(&bin, "corepack");
     let current_path = std::env::var("PATH").unwrap_or_default();
-    let path = format!("{}:{current_path}", bin.display());
+    let separator = if cfg!(windows) { ";" } else { ":" };
+    let path = format!("{}{separator}{current_path}", bin.display());
     // Node.js 25+ no longer bundles corepack. Install it into the toolchain
     // with the bundled npm so the corepack-backed pnpm/yarn shims keep working
     // regardless of the upstream archive layout.
@@ -844,14 +845,20 @@ fn enable_corepack(dir: &Path) {
             );
             return;
         }
-        let npm = bin.join("npm");
+        let npm = platform_executable_path(&bin, "npm");
         progress("installing corepack into the Node.js toolchain".to_string());
         match Command::new(&npm)
             .args(["install", "--global", "corepack"])
             .env("PATH", &path)
             .status()
         {
-            Ok(status) if status.success() && corepack.is_file() => {}
+            Ok(status) if status.success() => {
+                corepack = platform_executable_path(&bin, "corepack");
+                if !corepack.is_file() {
+                    eprintln!("ovm: warning: failed to install corepack; pnpm/yarn unavailable");
+                    return;
+                }
+            }
             _ => {
                 eprintln!("ovm: warning: failed to install corepack; pnpm/yarn unavailable");
                 return;
