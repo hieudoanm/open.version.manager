@@ -618,11 +618,26 @@ pub fn install(paths: &OpenVmPaths, tool: &str, version: &str) -> FetchResult<Pa
         )),
         Runtime::Bun => install_bun(paths, version, &staging),
         Runtime::Deno => install_deno(paths, version, &staging),
-        Runtime::Ruby => install_ruby(paths, version, &staging),
+        Runtime::Ruby => install_ruby(paths, version, &dir),
     };
     if let Err(err) = result {
         let _ = fs::remove_dir_all(&staging);
+        // Ruby compiles straight into the final prefix (see install_ruby), so a
+        // failed build can leave a partial install tree that must not resolve.
+        // Other runtimes build in staging, where the final directory — possibly
+        // a working previous install — is never touched on failure.
+        if matches!(runtime, Runtime::Ruby) {
+            let _ = fs::remove_dir_all(&dir);
+        }
         return Err(err);
+    }
+    if matches!(runtime, Runtime::Ruby) {
+        // ruby-build compiles in its own temporary build tree and only
+        // populates the prefix during `make install`, so the staging rename
+        // is unnecessary — and harmful, because compiled-in library and
+        // shebang paths would keep pointing at the staging directory.
+        let _ = fs::remove_dir_all(&staging);
+        return Ok(dir);
     }
     commit_staged_install(&staging, &dir)?;
     Ok(dir)

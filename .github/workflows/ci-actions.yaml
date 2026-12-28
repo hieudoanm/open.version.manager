@@ -127,6 +127,24 @@ jobs:
           bun -e 'console.log("bun-eval-ok")'
           deno eval 'console.log("deno-eval-ok")'
 
+      # Ruby compiles from source via ruby-build — unix-only, slow (~10-20min),
+      # and the strongest end-to-end proof that compiled-in library and shebang
+      # paths survive activation (they must point at the final install prefix).
+      - name: Install Ruby
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          "$HOME/.local/bin/ovm" install ruby@4.1.0
+
+      - name: Ruby resolves through the shim
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          ruby --version
+          gem --version
+          ruby -e 'require "openssl"; require "zlib"; puts "ruby-native-ext-ok"'
+          irb --version | head -1
+
       # Swift toolchains deliberately belong to swiftly — ovm must refuse the
       # install with guidance rather than half-managing a toolchain.
       - name: Swift install is refused with guidance

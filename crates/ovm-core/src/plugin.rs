@@ -104,7 +104,13 @@ impl Registry {
                 &["deno"],
                 "https://github.com/denoland/deno/releases",
             ),
-            ("ruby", &["ruby", "gem"], "https://www.ruby-lang.org/"),
+            (
+                "ruby",
+                &[
+                    "ruby", "gem", "irb", "erb", "rake", "rdoc", "ri", "bundle", "bundler",
+                ],
+                "https://www.ruby-lang.org/",
+            ),
         ];
         for (name, exes, versions_url) in entries {
             registry.plugins.insert(
