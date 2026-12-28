@@ -14,6 +14,8 @@ pub enum ResolutionSource {
     User,
     /// The exact version was already selected (e.g. by `ovm exec`).
     Explicit,
+    /// Nothing pinned anywhere; fell back to the highest installed version.
+    Installed,
 }
 
 /// A resolved tool version plus its provenance.
@@ -65,6 +67,19 @@ pub fn resolve(
     if let Some(req) = user.get_alias(&plugin_tool, "default") {
         let req = expand_aliases(&user, &plugin_tool, req);
         return Ok(pick(&plugin_tool, &req, available, ResolutionSource::User));
+    }
+
+    // Nothing pinned in the project or user config: fall back to the highest
+    // installed version. This is what makes `ovm install go@1.27.5` sufficient
+    // in CI — no pin file exists in a rust repo, yet the shim must resolve.
+    // `Unpinned` is reserved for tools with nothing installed at all.
+    if let Some(best) = best_numeric(available, |_| true) {
+        return Ok(Resolution {
+            tool: plugin_tool,
+            req: best.clone(),
+            version: best,
+            source: ResolutionSource::Installed,
+        });
     }
 
     Err(ResolveError::Unpinned(tool.to_string()))
@@ -203,6 +218,53 @@ mod tests {
         let res = resolve(&paths, &Registry::builtin(), "node", &proj, &available).unwrap();
         // Exact pin 22.14.0 wins; requirement-line "22" would pick 22.15.0.
         assert_eq!(res.version, "22.14.0");
+        assert_eq!(res.source, ResolutionSource::Project);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn highest_installed_wins_without_any_pin() {
+        let root = tmpdir("installed");
+        let paths = OpenVmPaths {
+            root: root.join("home"),
+        };
+        let proj = root.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+
+        let available = vec!["1.26.4".to_string(), "1.27.5".to_string()];
+        let res = resolve(&paths, &Registry::builtin(), "go", &proj, &available).unwrap();
+        assert_eq!(res.version, "1.27.5");
+        assert_eq!(res.source, ResolutionSource::Installed);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn unpinned_error_only_when_nothing_installed() {
+        let root = tmpdir("empty");
+        let paths = OpenVmPaths {
+            root: root.join("home"),
+        };
+        let proj = root.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+
+        let err = resolve(&paths, &Registry::builtin(), "go", &proj, &[]).unwrap_err();
+        assert!(matches!(err, ResolveError::Unpinned(_)));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pin_still_beats_installed_fallback() {
+        let root = tmpdir("pinbe");
+        let paths = OpenVmPaths {
+            root: root.join("home"),
+        };
+        let proj = root.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+        std::fs::write(proj.join(".go-version"), "1.26.4\n").unwrap();
+
+        let available = vec!["1.26.4".to_string(), "1.27.5".to_string()];
+        let res = resolve(&paths, &Registry::builtin(), "go", &proj, &available).unwrap();
+        assert_eq!(res.version, "1.26.4");
         assert_eq!(res.source, ResolutionSource::Project);
         let _ = std::fs::remove_dir_all(&root);
     }

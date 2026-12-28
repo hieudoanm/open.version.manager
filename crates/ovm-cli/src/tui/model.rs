@@ -514,5 +514,6 @@ fn source_name(source: &ResolutionSource) -> &'static str {
         ResolutionSource::Project => "project",
         ResolutionSource::User => "user",
         ResolutionSource::Explicit => "explicit",
+        ResolutionSource::Installed => "installed",
     }
 }
