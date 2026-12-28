@@ -85,8 +85,12 @@ fn run_job(paths: &OpenVmPaths, cwd: &Path, job: Job) -> Result<JobResult, Strin
                 .map_err(|e| format!("could not resolve {tool}@{req}: {e}"))?;
             let dir = fetch::install(paths, &tool, &version)
                 .map_err(|e| format!("install {tool}@{version}: {e}"))?;
-            fetch::ensure_shims(paths, &all_shim_executables(&registry))
-                .map_err(|e| format!("refresh shims: {e}"))?;
+            fetch::ensure_shims(
+                paths,
+                &ovm_cli::installed_shim_executables(paths, &registry),
+                &all_shim_executables(&registry),
+            )
+            .map_err(|e| format!("refresh shims: {e}"))?;
             Ok(JobResult::Message(format!(
                 "installed {tool}@{version} → {}",
                 dir.display()

@@ -404,7 +404,7 @@ pub(crate) fn all_shim_executables(registry: &Registry) -> Vec<String> {
 /// version. Shims win PATH over system toolchains, so creating them for tools
 /// ovm does not manage would shadow the user's system rustup, python3 and
 /// similar with hard failures instead of the system fallback.
-pub(crate) fn installed_shim_executables(paths: &OpenVmPaths, registry: &Registry) -> Vec<String> {
+pub fn installed_shim_executables(paths: &OpenVmPaths, registry: &Registry) -> Vec<String> {
     let mut executables = registry
         .names()
         .filter(|name| {
