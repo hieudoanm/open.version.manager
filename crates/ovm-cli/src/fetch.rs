@@ -846,9 +846,19 @@ fn enable_corepack(dir: &Path) {
             return;
         }
         let npm = platform_executable_path(&bin, "npm");
+        // npm's default global prefix is the install root on unix but
+        // %APPDATA%\npm on Windows — pass it explicitly. Windows places shim
+        // scripts directly in the prefix (no bin/ subdirectory), so the
+        // prefix must be the bin dir itself there.
+        let prefix = if cfg!(windows) {
+            bin.clone()
+        } else {
+            dir.to_path_buf()
+        };
+        let prefix_arg = format!("--prefix={}", prefix.display());
         progress("installing corepack into the Node.js toolchain".to_string());
         match Command::new(&npm)
-            .args(["install", "--global", "corepack"])
+            .args(["install", "--global", "corepack", &prefix_arg])
             .env("PATH", &path)
             .status()
         {
