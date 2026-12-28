@@ -949,7 +949,12 @@ fn enable_corepack(dir: &Path) {
 
 fn install_go(paths: &OpenVmPaths, version: &str, dir: &Path) -> FetchResult<()> {
     let os = host_os()?;
-    let arch = host_arch()?;
+    // Go upstream names x86_64 artifacts "amd64", unlike node/java/bun
+    // which use the "x64" spelling host_arch() returns.
+    let arch = match host_arch()? {
+        "x64" => "amd64",
+        other => other,
+    };
     let extension = if cfg!(windows) { "zip" } else { "tar.gz" };
     let artifact = format!("go{version}.{os}-{arch}.{extension}");
     let url = format!("https://go.dev/dl/{artifact}");
