@@ -34,12 +34,10 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - name: Set up runtimes via ovm
+        uses: hieudoanm/open.version.manager@master
         with:
-          components: clippy, rustfmt
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@v2.9.3
+          install: 'rust'
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Clippy
@@ -88,19 +86,15 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - name: Set up runtimes via ovm
+        uses: hieudoanm/open.version.manager@master
         with:
-          targets: ${{ matrix.target }}
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@v2.9.3
-        with:
-          key: ${{ matrix.target }}
+          install: 'rust'
       # The repository rust-toolchain.toml overrides the toolchain installed
-      # above, so targets must be added explicitly through rustup (which
-      # respects the override) — otherwise only host-target builds work.
+      # above, so matrix targets must be added explicitly — otherwise only
+      # host-target builds work.
       - name: Install cross target
-        run: rustup target add ${{ matrix.target }}
+        run: ovm component add --target "${{ matrix.target }}"
       - name: Install musl linker
         if: contains(matrix.target, 'linux-musl')
         run: |
