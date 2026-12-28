@@ -225,7 +225,7 @@ fn repair_broken_shims(paths: &OpenVmPaths, report: &mut RepairReport) {
     }
 }
 
-pub fn repair(paths: &OpenVmPaths, executables: &[String]) -> RepairReport {
+pub fn repair(paths: &OpenVmPaths, executables: &[String], known: &[String]) -> RepairReport {
     let mut report = RepairReport {
         staging_removed: Vec::new(),
         backups_recovered: Vec::new(),
@@ -238,7 +238,7 @@ pub fn repair(paths: &OpenVmPaths, executables: &[String]) -> RepairReport {
     repair_hidden_dirs(paths, &mut report);
     repair_corrupt_cache(paths, &mut report);
     repair_broken_shims(paths, &mut report);
-    report.shims_recreated = fetch::ensure_shims(paths, executables).is_ok();
+    report.shims_recreated = fetch::ensure_shims(paths, executables, known).is_ok();
     report.broken_installs = verify_all(paths)
         .rows
         .into_iter()

@@ -1853,8 +1853,25 @@ pub fn run_executable(
         .map_err(|e| io_error("failed to launch executable", e))
 }
 
-pub fn ensure_shims(paths: &OpenVmPaths, executables: &[String]) -> FetchResult<()> {
+pub fn ensure_shims(
+    paths: &OpenVmPaths,
+    executables: &[String],
+    known: &[String],
+) -> FetchResult<()> {
     fs::create_dir_all(paths.shims_dir()).map_err(|e| io_error("failed to create shims dir", e))?;
+    // Remove managed shims whose tool is no longer ovm-installed: left behind
+    // they would shadow system toolchains with resolution failures.
+    for known_executable in known {
+        if executables.iter().any(|e| e == known_executable) {
+            continue;
+        }
+        for name in [known_executable.clone(), format!("{known_executable}.exe")] {
+            let shim = paths.shims_dir().join(&name);
+            if shim.symlink_metadata().is_ok() {
+                fs::remove_file(&shim).map_err(|e| io_error("failed to remove stale shim", e))?;
+            }
+        }
+    }
     let current = std::env::current_exe()
         .and_then(|path| path.canonicalize())
         .map_err(|e| io_error("failed to locate ovm executable", e))?;

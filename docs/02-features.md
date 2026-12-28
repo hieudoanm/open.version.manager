@@ -176,7 +176,10 @@ them to `PATH` for subsequent steps and syncs the lockfile when present.
 ## Shim model
 
 - `~/.ovm/shims/<executable>` symlinks dispatch through `ovm shim` on Unix;
-  Windows uses copied `.exe` shims
+  Windows uses copied `.exe` shims. Shims are created only for tools with at
+  least one ovm-installed version and removed when the last version is
+  uninstalled, so they never shadow system toolchains (system `python3`,
+  rustup-managed `cargo`, ...) that ovm does not manage
 - argv[0] basename matching also works when the binary is hardlinked/renamed
 - Resolution performs no network access and no rc-file writes
 - Shimmed processes export `OVM_TOOLCHAIN_<TOOL>` with the resolved version

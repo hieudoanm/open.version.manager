@@ -376,12 +376,35 @@ fn canonical_tool(registry: &Registry, tool: &str) -> String {
     report::canonical_tool(registry, tool)
 }
 
-fn all_shim_executables(registry: &Registry) -> Vec<String> {
+pub(crate) fn all_shim_executables(registry: &Registry) -> Vec<String> {
     let mut executables = registry
         .names()
         .filter(|name| {
             fetch::Runtime::from_tool(name).is_some_and(|runtime| runtime.supports_install())
         })
+        .flat_map(|name| {
+            registry
+                .get(name)
+                .map(|plugin| plugin.executables.clone())
+                .unwrap_or_default()
+        })
+        .collect::<Vec<_>>();
+    executables.sort();
+    executables.dedup();
+    executables
+}
+
+/// Shimmed executables restricted to tools with at least one ovm-installed
+/// version. Shims win PATH over system toolchains, so creating them for tools
+/// ovm does not manage would shadow the user's system rustup, python3 and
+/// similar with hard failures instead of the system fallback.
+pub(crate) fn installed_shim_executables(paths: &OpenVmPaths, registry: &Registry) -> Vec<String> {
+    let mut executables = registry
+        .names()
+        .filter(|name| {
+            fetch::Runtime::from_tool(name).is_some_and(|runtime| runtime.supports_install())
+        })
+        .filter(|name| !installed_versions(paths, name).is_empty())
         .flat_map(|name| {
             registry
                 .get(name)
@@ -482,7 +505,11 @@ fn cmd_setup(paths: &OpenVmPaths, apply_path: bool, restore_path: bool) -> ExitC
             return ExitCode::FAILURE;
         }
     };
-    match fetch::ensure_shims(paths, &all_shim_executables(&registry)) {
+    match fetch::ensure_shims(
+        paths,
+        &installed_shim_executables(paths, &registry),
+        &all_shim_executables(&registry),
+    ) {
         Ok(()) => {
             println!("created shims in {}", paths.shims_dir().display());
             if restore_path {
@@ -814,7 +841,13 @@ fn cmd_install(paths: &OpenVmPaths, cwd: &Path, specs: &[String], dry_run: bool)
             println!("completed {} parallel install jobs", jobs.len());
         }
     }
-    if !dry_run && let Err(error) = fetch::ensure_shims(paths, &all_shim_executables(&registry)) {
+    if !dry_run
+        && let Err(error) = fetch::ensure_shims(
+            paths,
+            &installed_shim_executables(paths, &registry),
+            &all_shim_executables(&registry),
+        )
+    {
         eprintln!("ovm: failed to refresh shims: {error}");
         failed = true;
     }
@@ -1309,7 +1342,13 @@ fn cmd_upgrade(
             println!("completed {} parallel upgrade jobs", jobs.len());
         }
     }
-    if !dry_run && let Err(error) = fetch::ensure_shims(paths, &all_shim_executables(&registry)) {
+    if !dry_run
+        && let Err(error) = fetch::ensure_shims(
+            paths,
+            &installed_shim_executables(paths, &registry),
+            &all_shim_executables(&registry),
+        )
+    {
         eprintln!("ovm: failed to refresh shims: {error}");
         failed = true;
     }
@@ -1476,7 +1515,11 @@ fn cmd_verify(paths: &OpenVmPaths, specs: &[String], all: bool, json: bool) -> E
 
 fn cmd_repair(paths: &OpenVmPaths, json: bool) -> ExitCode {
     let registry = registry(paths).unwrap_or_default();
-    let report = verify::repair(paths, &all_shim_executables(&registry));
+    let report = verify::repair(
+        paths,
+        &installed_shim_executables(paths, &registry),
+        &all_shim_executables(&registry),
+    );
     if json {
         return match report::print_json(&report) {
             Ok(()) => ExitCode::SUCCESS,
@@ -1664,7 +1707,13 @@ fn cmd_sync(paths: &OpenVmPaths, cwd: &Path, dry_run: bool) -> ExitCode {
             }
         }
     }
-    if !dry_run && let Err(error) = fetch::ensure_shims(paths, &all_shim_executables(&registry)) {
+    if !dry_run
+        && let Err(error) = fetch::ensure_shims(
+            paths,
+            &installed_shim_executables(paths, &registry),
+            &all_shim_executables(&registry),
+        )
+    {
         eprintln!("ovm: failed to refresh shims: {error}");
         failed = true;
     }

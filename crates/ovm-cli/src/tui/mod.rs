@@ -254,8 +254,12 @@ fn install_tool(
     let dir = crate::fetch::install(paths, tool, &version)
         .map_err(|error| format!("install {tool}@{version}: {error}"))?;
     send_progress(progress, "refreshing shims".to_string());
-    crate::fetch::ensure_shims(paths, &crate::all_shim_executables(&registry))
-        .map_err(|error| format!("refresh shims: {error}"))?;
+    crate::fetch::ensure_shims(
+        paths,
+        &crate::installed_shim_executables(paths, &registry),
+        &crate::all_shim_executables(&registry),
+    )
+    .map_err(|error| format!("refresh shims: {error}"))?;
     Ok(format!("installed {tool}@{version} → {}", dir.display()))
 }
 
