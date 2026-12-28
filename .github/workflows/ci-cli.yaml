@@ -104,7 +104,14 @@ jobs:
       # above, so matrix targets must be added explicitly — otherwise only
       # host-target builds work.
       - name: Install cross target
-        run: ovm component add --target "${{ matrix.target }}"
+        # `ovm component add --target` only exists in binaries built after
+        # this workflow — a bootstrap circularity when cutting the release
+        # that introduces it. rustup operates on the same toolchain because
+        # the action exports RUSTUP_HOME, so prefer it when ovm is too old.
+        run: |
+          if ! ovm component add --target "${{ matrix.target }}" 2>/dev/null; then
+            rustup target add "${{ matrix.target }}"
+          fi
       - name: Install musl linker
         if: contains(matrix.target, 'linux-musl')
         run: |
