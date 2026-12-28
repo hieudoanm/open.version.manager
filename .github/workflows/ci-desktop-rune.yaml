@@ -53,7 +53,15 @@ jobs:
       - name: Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: Test
-        run: OVM_HOME="$RUNNER_TEMP/ovm" cargo test --locked
+        shell: bash
+        run: |
+          # Same isolation contract as ci-cli: the temp home isolates test
+          # state, but rustup-home/cargo-home must link in because rustc
+          # subprocesses resolve through the shims against OVM_HOME.
+          mkdir -p "$RUNNER_TEMP/ovm"
+          ln -s "$HOME/.ovm/rustup-home" "$RUNNER_TEMP/ovm/rustup-home" 2>/dev/null || cp -r "$HOME/.ovm/rustup-home" "$RUNNER_TEMP/ovm/rustup-home"
+          ln -s "$HOME/.ovm/cargo-home" "$RUNNER_TEMP/ovm/cargo-home" 2>/dev/null || cp -r "$HOME/.ovm/cargo-home" "$RUNNER_TEMP/ovm/cargo-home"
+          OVM_HOME="$RUNNER_TEMP/ovm" cargo test --locked
       - name: Build
         run: cargo build --locked
 
