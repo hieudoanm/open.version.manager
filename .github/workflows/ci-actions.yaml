@@ -47,7 +47,7 @@ jobs:
       - name: Set up Node.js via ovm
         uses: hieudoanm/open.version.manager@master
         with:
-          install: 'node rust go@1.27.5 python@3.15.3'
+          install: 'node rust go@1.27.5 python@3.15.3 java@27 kotlin@2.5.0 bun@1.5.0 deno@2.9.10'
 
       - name: Shim layout
         shell: bash
@@ -102,3 +102,39 @@ jobs:
         run: |
           python --version
           pip --version
+
+      - name: Java and Kotlin resolve through the shim
+        shell: bash
+        run: |
+          java -version 2>&1 | head -1
+          javac -version 2>&1 | head -1
+          kotlinc -version 2>&1 | head -1
+          work="$(mktemp -d)"
+          printf 'public class Hi { public static void main(String[] a) {} }\n' > "$work/Hi.java"
+          javac "$work/Hi.java" && echo javac-build-ok
+
+      - name: Java and Kotlin resolve through the shim (powershell)
+        if: runner.os == 'Windows'
+        run: |
+          java -version 2>&1 | Select-Object -First 1
+          javac -version 2>&1 | Select-Object -First 1
+
+      - name: Bun and Deno resolve through the shim
+        shell: bash
+        run: |
+          bun --version
+          deno --version | head -1
+          bun -e 'console.log("bun-eval-ok")'
+          deno eval 'console.log("deno-eval-ok")'
+
+      # Swift toolchains deliberately belong to swiftly — ovm must refuse the
+      # install with guidance rather than half-managing a toolchain.
+      - name: Swift install is refused with guidance
+        shell: bash
+        run: |
+          if "$HOME/.local/bin/ovm" install swift@6.0 2>&1 | grep -qi swiftly; then
+            echo "swift refusal ok"
+          else
+            echo "expected swift install to be refused with swiftly guidance" >&2
+            exit 1
+          fi
