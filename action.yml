@@ -54,6 +54,11 @@ runs:
         # proxies named cargo/rustc that only work through the ovm shims.
         echo "$(native "$HOME/.ovm/cargo-home/bin")" >> "$GITHUB_PATH"
         echo "$(native "$HOME/.ovm/shims")" >> "$GITHUB_PATH"
+        # Point rustup/cargo at the ovm-managed homes so that direct rustup
+        # invocations in downstream scripts (rustup target add, cargo install)
+        # operate on the same installation the shims dispatch to.
+        echo "RUSTUP_HOME=$(native "$HOME/.ovm/rustup-home")" >> "$GITHUB_ENV"
+        echo "CARGO_HOME=$(native "$HOME/.ovm/cargo-home")" >> "$GITHUB_ENV"
 
     - name: Sync runtimes from the lockfile
       shell: bash
