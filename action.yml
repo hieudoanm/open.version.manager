@@ -84,3 +84,25 @@ runs:
         for spec in $SPECS; do
           "$HOME/.local/bin/ovm" install "$spec"
         done
+
+    - name: Export tool home variables
+      shell: bash
+      run: |
+        # Gradle and other java tooling locate the JDK through JAVA_HOME
+        # rather than PATH. Single-version CI installs make the newest
+        # install directory the right home; ovm normalizes the layout so
+        # bin/ lives directly beneath it on every platform.
+        native() {
+          if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else echo "$1"; fi
+        }
+        for tool in java; do
+          root="$HOME/.ovm/installs/$tool"
+          if [ -d "$root" ]; then
+            latest="$(ls "$root" | grep -v '^\.' | sort -V | tail -1)"
+            if [ -n "$latest" ]; then
+              var="$(echo "$tool" | tr 'a-z' 'A-Z')_HOME"
+              echo "$var=$(native "$root/$latest")" >> "$GITHUB_ENV"
+            fi
+          fi
+        done
+
