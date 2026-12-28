@@ -43,7 +43,17 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test
-        run: OVM_HOME="$RUNNER_TEMP/ovm" cargo test --workspace
+        shell: bash
+        run: |
+          # Test isolation overrides OVM_HOME so tests cannot mutate real
+          # state — but rustup-home/cargo-home must stay linked in, because
+          # shim resolution for rustc subprocesses reads them. Without the
+          # links every cargo invocation inside the suite fails with
+          # "rust is not installed" against the empty home.
+          mkdir -p "$RUNNER_TEMP/ovm"
+          ln -s "$HOME/.ovm/rustup-home" "$RUNNER_TEMP/ovm/rustup-home" 2>/dev/null || cp -r "$HOME/.ovm/rustup-home" "$RUNNER_TEMP/ovm/rustup-home"
+          ln -s "$HOME/.ovm/cargo-home" "$RUNNER_TEMP/ovm/cargo-home" 2>/dev/null || cp -r "$HOME/.ovm/cargo-home" "$RUNNER_TEMP/ovm/cargo-home"
+          OVM_HOME="$RUNNER_TEMP/ovm" cargo test --workspace
       - name: Smoke test
         run: |
           cargo build -p ovm-cli
@@ -104,9 +114,12 @@ jobs:
         run: cargo build -p ovm-cli --release --locked --target ${{ matrix.target }}
       - name: Test (Windows)
         if: runner.os == 'Windows'
-        run: cargo test --workspace
-        env:
-          OVM_HOME: ${{ runner.temp }}\ovm-test
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/ovm-test"
+          ln -s "$HOME/.ovm/rustup-home" "$RUNNER_TEMP/ovm-test/rustup-home" 2>/dev/null || cp -r "$HOME/.ovm/rustup-home" "$RUNNER_TEMP/ovm-test/rustup-home"
+          ln -s "$HOME/.ovm/cargo-home" "$RUNNER_TEMP/ovm-test/cargo-home" 2>/dev/null || cp -r "$HOME/.ovm/cargo-home" "$RUNNER_TEMP/ovm-test/cargo-home"
+          OVM_HOME="$RUNNER_TEMP/ovm-test" cargo test --workspace
       - name: Stage asset
         shell: bash
         run: |
