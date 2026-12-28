@@ -160,9 +160,16 @@ jobs:
       - name: Swift install is refused with guidance
         shell: bash
         run: |
-          if "$HOME/.local/bin/ovm" install swift@6.0 2>&1 | grep -qi swiftly; then
-            echo "swift refusal ok"
-          else
-            echo "expected swift install to be refused with swiftly guidance" >&2
+          # pipefail makes `cmd | grep` inherit the refusal's non-zero exit
+          # even when grep matches — capture first, then assert on the text.
+          out="$("$HOME/.local/bin/ovm" install swift@6.0 2>&1)" && status=0 || status=$?
+          echo "$out"
+          if [ "$status" -eq 0 ]; then
+            echo "expected swift install to be refused, but it succeeded" >&2
             exit 1
           fi
+          echo "$out" | grep -qi swiftly || {
+            echo "expected refusal to mention swiftly guidance" >&2
+            exit 1
+          }
+          echo "swift refusal ok"
