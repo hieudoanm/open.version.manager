@@ -39,6 +39,11 @@ runs:
       run: |
         echo "$HOME/.local/bin" >> "$GITHUB_PATH"
         "$HOME/.local/bin/ovm" setup
+        # GITHUB_PATH entries prepend in order, so the last line wins.
+        # cargo-home/bin holds cargo-installed binaries (wasm-bindgen, ...);
+        # it must stay below the shims, because it also contains rustup
+        # proxies named cargo/rustc that only work through the ovm shims.
+        echo "$HOME/.ovm/cargo-home/bin" >> "$GITHUB_PATH"
         echo "$HOME/.ovm/shims" >> "$GITHUB_PATH"
 
     - name: Sync runtimes from the lockfile
