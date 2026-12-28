@@ -137,9 +137,10 @@ scripts/release.sh v0.1.0     # a versioned tag
 
 The rolling `latest` tag is the channel consumed by `scripts/install.sh`,
 `ovm self-update` and the composite GitHub Action. Because the release job
-only collects and publishes, it completes in minutes — but the artifacts it
-needs must exist first, so a release immediately after a push still waits on
-that push's CI runs. Cross-compilation targets are installed explicitly in
+only collects and publishes, it completes in about a minute — it never waits
+on CI: if no run at the HEAD sha has finished yet, it publishes the freshest
+successful artifacts instead. Artifacts expire after a few days, so a release
+cut long after the last push may find nothing and skip that source. Cross-compilation targets are installed explicitly in
 the CI build matrix because the repository `rust-toolchain.toml` overrides
 the toolchain that action targets are added to; do not remove that step.
 macOS runner capacity dominates CI wall-clock time.
