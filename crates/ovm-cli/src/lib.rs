@@ -270,7 +270,7 @@ pub enum Commands {
     #[command(alias = "ui")]
     Tui,
     /// Internal: dispatch a shim invocation (`ovm shim <executable> [args...]`)
-    #[command(hide = true)]
+    #[command(hide = true, disable_help_flag = true, disable_version_flag = true)]
     Shim {
         tool: String,
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
