@@ -2335,12 +2335,10 @@ fn resolve_executable(
             // existence gate must target the interpreter instead.
             if fetch::Runtime::from_tool(&tool) == Some(fetch::Runtime::Python)
                 && matches!(executable, "pip" | "pip3")
-            {
-                if let Ok(path) =
+                && let Ok(path) =
                     fetch::executable_path(paths, &tool, &resolution.version, "python3")
-                {
-                    return Ok(path);
-                }
+            {
+                return Ok(path);
             }
             Err(error)
         })
