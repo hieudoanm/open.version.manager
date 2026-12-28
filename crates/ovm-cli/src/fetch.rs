@@ -1083,15 +1083,32 @@ fn install_rust(paths: &OpenVmPaths, version: &str, dir: &Path) -> FetchResult<(
     write_provenance(dir, "rust", version, Vec::new())
 }
 
+pub fn rustup_target_command(
+    paths: &OpenVmPaths,
+    toolchain: &str,
+    args: &[&str],
+) -> FetchResult<std::process::ExitStatus> {
+    rustup_management_command(paths, "target", toolchain, args)
+}
+
 pub fn rustup_component_command(
     paths: &OpenVmPaths,
+    toolchain: &str,
+    args: &[&str],
+) -> FetchResult<std::process::ExitStatus> {
+    rustup_management_command(paths, "component", toolchain, args)
+}
+
+fn rustup_management_command(
+    paths: &OpenVmPaths,
+    noun: &str,
     toolchain: &str,
     args: &[&str],
 ) -> FetchResult<std::process::ExitStatus> {
     ensure_rustup(paths, None)?;
     let mut command = Command::new(rustup_bin(paths));
     command
-        .arg("component")
+        .arg(noun)
         .args(args)
         .arg("--toolchain")
         .arg(toolchain)

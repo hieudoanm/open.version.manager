@@ -61,20 +61,26 @@ pub enum ComponentCommands {
     /// Add components to a Rust toolchain
     Add {
         /// Components such as rustfmt, clippy, rust-src or rust-analyzer
-        #[arg(required = true)]
+        #[arg(required_unless_present = "targets")]
         components: Vec<String>,
         /// Rust toolchain; omit to use the resolved toolchain
         #[arg(long)]
         toolchain: Option<String>,
+        /// Compilation targets such as aarch64-unknown-linux-gnu or wasm32-wasip2
+        #[arg(long = "target", value_name = "TRIPLE")]
+        targets: Vec<String>,
     },
     /// Remove components from a Rust toolchain
     Remove {
         /// Components to remove
-        #[arg(required = true)]
+        #[arg(required_unless_present = "targets")]
         components: Vec<String>,
         /// Rust toolchain; omit to use the resolved toolchain
         #[arg(long)]
         toolchain: Option<String>,
+        /// Compilation targets to remove
+        #[arg(long = "target", value_name = "TRIPLE")]
+        targets: Vec<String>,
     },
 }
 
@@ -1741,16 +1747,18 @@ fn component_toolchain(
 
 fn cmd_component(paths: &OpenVmPaths, cwd: &Path, action: ComponentCommands) -> ExitCode {
     let registry = registry(paths).unwrap_or_default();
-    let (operation, components, explicit) = match action {
-        ComponentCommands::List { toolchain } => ("list", Vec::new(), toolchain),
+    let (operation, components, targets, explicit) = match action {
+        ComponentCommands::List { toolchain } => ("list", Vec::new(), Vec::new(), toolchain),
         ComponentCommands::Add {
             components,
             toolchain,
-        } => ("add", components, toolchain),
+            targets,
+        } => ("add", components, targets, toolchain),
         ComponentCommands::Remove {
             components,
             toolchain,
-        } => ("remove", components, toolchain),
+            targets,
+        } => ("remove", components, targets, toolchain),
     };
     let toolchain = match component_toolchain(paths, cwd, &registry, explicit.as_deref()) {
         Ok(toolchain) => toolchain,
@@ -1765,15 +1773,30 @@ fn cmd_component(paths: &OpenVmPaths, cwd: &Path, action: ComponentCommands) -> 
         );
         return ExitCode::FAILURE;
     }
-    let mut args = vec![operation];
-    args.extend(components.iter().map(String::as_str));
-    match fetch::rustup_component_command(paths, &toolchain, &args) {
-        Ok(status) => exit_status(status),
-        Err(error) => {
-            eprintln!("ovm: failed to manage Rust components: {error}");
-            ExitCode::FAILURE
+    let mut worst = ExitCode::SUCCESS;
+    if !targets.is_empty() || (components.is_empty() && operation != "list") {
+        let mut args = vec![operation];
+        args.extend(targets.iter().map(String::as_str));
+        match fetch::rustup_target_command(paths, &toolchain, &args) {
+            Ok(status) => worst = exit_status(status),
+            Err(error) => {
+                eprintln!("ovm: failed to manage Rust targets: {error}");
+                return ExitCode::FAILURE;
+            }
         }
     }
+    if !components.is_empty() || targets.is_empty() {
+        let mut args = vec![operation];
+        args.extend(components.iter().map(String::as_str));
+        match fetch::rustup_component_command(paths, &toolchain, &args) {
+            Ok(status) => worst = exit_status(status),
+            Err(error) => {
+                eprintln!("ovm: failed to manage Rust components: {error}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    worst
 }
 
 fn cmd_current(paths: &OpenVmPaths, cwd: &Path, tool: &str, json: bool) -> ExitCode {
