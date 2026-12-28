@@ -1886,15 +1886,35 @@ fn ruby_versions() -> FetchResult<Vec<String>> {
     Ok(versions)
 }
 
-fn ruby_build_ref() -> FetchResult<String> {
-    let body = download_string("https://api.github.com/repos/rbenv/ruby-build/releases/latest")?;
-    #[derive(Deserialize)]
-    struct Release {
-        tag_name: String,
+/// Resolve a repository's latest release tag without touching the
+/// rate-limited REST API: github.com/<owner>/<repo>/releases/latest is a web
+/// endpoint (generous limits) that 302-redirects to /releases/tag/<tag>.
+fn github_latest_tag(owner_repo: &str) -> FetchResult<String> {
+    let url = format!("https://github.com/{owner_repo}/releases/latest");
+    // No -L: the first response is a 302 whose Location header carries the tag.
+    let output = Command::new("curl")
+        .args(["-sI", "--max-time", "20", "-A", "ovm"])
+        .arg(&url)
+        .output()
+        .map_err(|e| error(format!("failed to probe {url}: {e}")))?;
+    if !output.status.success() {
+        return Err(error(format!(
+            "latest-release probe failed for {url}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )));
     }
-    let release: Release = serde_json::from_str(&body)
-        .map_err(|e| error(format!("invalid ruby-build release: {e}")))?;
-    Ok(release.tag_name)
+    let headers = String::from_utf8_lossy(&output.stdout);
+    headers
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .find(|(name, _)| name.trim().eq_ignore_ascii_case("location"))
+        .and_then(|(_, value)| value.trim().rsplit("/tag/").next().map(str::to_string))
+        .filter(|tag| !tag.is_empty())
+        .ok_or_else(|| error(format!("no release tag redirect from {url}")))
+}
+
+fn ruby_build_ref() -> FetchResult<String> {
+    github_latest_tag("rbenv/ruby-build")
 }
 
 pub fn executable_path(
