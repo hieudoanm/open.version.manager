@@ -28,6 +28,7 @@
 | `ovm sync [--dry-run]` | Install exact versions from `ovm.lock` and fail on checksum/source mismatch |
 | `ovm component list [toolchain]` | List Rust components |
 | `ovm component add <components…>` | Add Rust components such as `rustfmt`, `clippy`, `rust-src` or `rust-analyzer` |
+| `ovm component add --target <triple…>` | Add compilation targets such as `aarch64-unknown-linux-gnu` or `wasm32-wasip2` (also on `remove`) |
 | `ovm component remove <components…>` | Remove Rust components |
 | `ovm current <tool>` | Print the resolved version |
 | `ovm which <tool>` | Print path to the resolved executable |
