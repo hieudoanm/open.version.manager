@@ -95,13 +95,34 @@ impl ProjectConfig {
             let level = {
                 let toml_path = ancestor.join(".ovm.toml");
                 let tv_path = ancestor.join(".tool-versions");
+                // Merge every pin source in one directory per-tool, highest
+                // precedence first: `.ovm.toml` > `.tool-versions` >
+                // runtime-specific files. An `.ovm.toml` that pins only some
+                // tools must not shadow other tools' runtime-file pins.
+                let mut merged = ProjectConfig::default();
+                let mut sources: Vec<ProjectConfig> = Vec::new();
                 if toml_path.is_file() {
-                    Self::load_toml(&toml_path)?
-                } else if tv_path.is_file() {
-                    Self::load_tool_versions(&tv_path)?
-                } else {
-                    Self::load_runtime_version_files(ancestor)?.unwrap_or_default()
+                    sources.push(Self::load_toml(&toml_path)?);
                 }
+                if tv_path.is_file() {
+                    sources.push(Self::load_tool_versions(&tv_path)?);
+                }
+                if let Some(runtime) = Self::load_runtime_version_files(ancestor)? {
+                    sources.push(runtime);
+                }
+                for source in sources {
+                    let source_path = source.path.clone();
+                    for pin in source.pins {
+                        if merged.pins.iter().any(|existing| existing.tool == pin.tool) {
+                            continue;
+                        }
+                        if merged.path.is_none() {
+                            merged.path = source_path.clone();
+                        }
+                        merged.pins.push(pin);
+                    }
+                }
+                merged
             };
             for pin in level.pins {
                 if pins.iter().any(|existing| existing.tool == pin.tool) {
@@ -365,6 +386,33 @@ targets = ["wasm32-unknown-unknown", "wasm32-wasip2"]
         std::fs::write(dir.join(".nvmrc"), "20\n").unwrap();
         let config = ProjectConfig::discover(&nested).unwrap();
         assert_eq!(config.get("node"), Some("22"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn discover_merges_pin_sources_per_tool_within_one_directory() {
+        let dir = std::env::temp_dir().join(format!("ovm-samedir-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // `.ovm.toml` pins only uv; rust-toolchain.toml pins rust in the same
+        // directory. The `.ovm.toml` must not shadow the rust pin.
+        std::fs::write(dir.join(".ovm.toml"), "[tools]\nuv = \"0.14.0\"\n").unwrap();
+        std::fs::write(
+            dir.join("rust-toolchain.toml"),
+            "[toolchain]\nchannel = \"1.101.0\"\n",
+        )
+        .unwrap();
+        let config = ProjectConfig::discover(&dir).unwrap();
+        assert_eq!(config.get("uv"), Some("0.14.0"));
+        assert_eq!(config.get("rust"), Some("1.101.0"));
+        // But `.ovm.toml` still wins per-tool over a runtime file.
+        std::fs::write(dir.join(".nvmrc"), "22\n").unwrap();
+        std::fs::write(
+            dir.join(".ovm.toml"),
+            "[tools]\nuv = \"0.14.0\"\nnode = \"20\"\n",
+        )
+        .unwrap();
+        let config = ProjectConfig::discover(&dir).unwrap();
+        assert_eq!(config.get("node"), Some("20"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

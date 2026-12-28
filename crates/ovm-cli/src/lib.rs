@@ -799,9 +799,11 @@ fn cmd_install(paths: &OpenVmPaths, cwd: &Path, specs: &[String], dry_run: bool)
     let mut spec_args = specs.to_vec();
     if spec_args.len() == 1 && !spec_args[0].contains('@') {
         let tool = canonical_tool(&registry, &spec_args[0]);
-        if let Some(req) = project_requirement(cwd, &tool) {
-            spec_args.push(req);
-        }
+        // Bare-tool install contract: the project pin wins when one exists,
+        // otherwise the latest remote version (matching the setup action's
+        // documented "pinned or latest" behavior).
+        let req = project_requirement(cwd, &tool).unwrap_or_else(|| "latest".to_string());
+        spec_args.push(req);
     }
     let specs = match parse_install_specs(&spec_args) {
         Ok(specs) => specs,
