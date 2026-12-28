@@ -83,23 +83,40 @@ pub struct ProjectConfig {
 }
 
 impl ProjectConfig {
-    /// Search `dir` and its ancestors for `.ovm.toml` then `.tool-versions`;
-    /// the nearest file wins (matching mise/asdf walk-up semantics).
+    /// Search `dir` and its ancestors for pins, merging per-tool: the nearest
+    /// pin *for each tool* wins, so a tool-specific file in a subdirectory
+    /// (e.g. `.nvmrc`) does not shadow another tool's pin higher up (e.g. a
+    /// root `rust-toolchain.toml`). Within one directory the precedence is
+    /// `.ovm.toml` > `.tool-versions` > runtime-specific files.
     pub fn discover(dir: &Path) -> Result<Self, ConfigError> {
+        let mut pins: Vec<Pin> = Vec::new();
+        let mut first_path = None;
         for ancestor in dir.ancestors() {
-            let toml_path = ancestor.join(".ovm.toml");
-            if toml_path.is_file() {
-                return Self::load_toml(&toml_path);
-            }
-            let tv_path = ancestor.join(".tool-versions");
-            if tv_path.is_file() {
-                return Self::load_tool_versions(&tv_path);
-            }
-            if let Some(config) = Self::load_runtime_version_files(ancestor)? {
-                return Ok(config);
+            let level = {
+                let toml_path = ancestor.join(".ovm.toml");
+                let tv_path = ancestor.join(".tool-versions");
+                if toml_path.is_file() {
+                    Self::load_toml(&toml_path)?
+                } else if tv_path.is_file() {
+                    Self::load_tool_versions(&tv_path)?
+                } else {
+                    Self::load_runtime_version_files(ancestor)?.unwrap_or_default()
+                }
+            };
+            for pin in level.pins {
+                if pins.iter().any(|existing| existing.tool == pin.tool) {
+                    continue;
+                }
+                if first_path.is_none() {
+                    first_path = level.path.clone();
+                }
+                pins.push(pin);
             }
         }
-        Ok(Self::default())
+        Ok(Self {
+            pins,
+            path: first_path,
+        })
     }
 
     fn load_toml(path: &Path) -> Result<Self, ConfigError> {
@@ -301,6 +318,29 @@ targets = ["wasm32-unknown-unknown", "wasm32-wasip2"]
             parse_rust_toolchain_spec("not toml at all"),
             RustToolchainSpec::default()
         );
+    }
+
+    #[test]
+    fn discover_merges_pins_per_tool_across_ancestors() {
+        let dir = std::env::temp_dir().join(format!("ovm-merge-{}", std::process::id()));
+        let nested = dir.join("packages/extensions/editors/vscode");
+        std::fs::create_dir_all(&nested).unwrap();
+        // Root pins rust; the nested directory pins only node. Resolution for
+        // rust from the nested directory must still see the root pin.
+        std::fs::write(
+            dir.join("rust-toolchain.toml"),
+            "[toolchain]\nchannel = \"1.101.0\"\n",
+        )
+        .unwrap();
+        std::fs::write(nested.join(".nvmrc"), "22\n").unwrap();
+        let config = ProjectConfig::discover(&nested).unwrap();
+        assert_eq!(config.get("rust"), Some("1.101.0"));
+        assert_eq!(config.get("node"), Some("22"));
+        // A nearer pin for the same tool still wins.
+        std::fs::write(dir.join(".nvmrc"), "20\n").unwrap();
+        let config = ProjectConfig::discover(&nested).unwrap();
+        assert_eq!(config.get("node"), Some("22"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

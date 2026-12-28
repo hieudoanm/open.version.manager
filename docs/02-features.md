@@ -111,10 +111,12 @@ Node/npm/npx/Corepack, Python/pip, Go, Java, Kotlin, Bun, Deno and Rust.
 ## Resolution
 
 - Project `.ovm.toml` `[tools]` table or `.tool-versions` (`tool version` per
-  line), nearest ancestor wins
-- Runtime-specific project files are also recognized: `.nvmrc`,
-  `.node-version`, `.python-version`, `.go-version`, `.rust-toolchain` and
-  `rust-toolchain.toml`
+  line) plus runtime-specific project files: `.nvmrc`, `.node-version`,
+  `.python-version`, `.go-version`, `.rust-toolchain` and `rust-toolchain.toml`
+- Pins merge per-tool up the directory tree: the nearest pin *for each tool*
+  wins, so a subdirectory `.nvmrc` never shadows a root `rust-toolchain.toml`.
+  Within one directory precedence is `.ovm.toml` > `.tool-versions` >
+  runtime-specific files
 - User `~/.ovm/config.toml` `[tools]` defaults via `ovm use`; named aliases and
   the `default` alias are stored in the same file
 - Requirements: bare `22` = release line, `>=20`, `~3.12`, exact `22.14.0`
