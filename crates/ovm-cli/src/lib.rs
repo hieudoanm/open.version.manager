@@ -2328,8 +2328,21 @@ fn resolve_executable(
     } else {
         resolve(paths, &registry, &tool, cwd, &available).map_err(|error| error.to_string())?
     };
-    let path =
-        fetch::executable_path(paths, &tool, &resolution.version, executable).map_err(|error| {
+    let path = fetch::executable_path(paths, &tool, &resolution.version, executable)
+        .or_else(|error| {
+            // pip dispatches through `python -m pip` — python-build-standalone's
+            // windows layout ships no Scripts\pip.exe entry point, so the
+            // existence gate must target the interpreter instead.
+            if fetch::Runtime::from_tool(&tool) == Some(fetch::Runtime::Python)
+                && matches!(executable, "pip" | "pip3")
+                && let Ok(path) =
+                    fetch::executable_path(paths, &tool, &resolution.version, "python3")
+            {
+                return Ok(path);
+            }
+            Err(error)
+        })
+        .map_err(|error| {
             format!(
                 "{}@{} is not installed — run `ovm install {} {}` ({error})",
                 tool, resolution.version, tool, resolution.version

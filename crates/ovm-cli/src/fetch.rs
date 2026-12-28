@@ -1886,15 +1886,35 @@ fn ruby_versions() -> FetchResult<Vec<String>> {
     Ok(versions)
 }
 
-fn ruby_build_ref() -> FetchResult<String> {
-    let body = download_string("https://api.github.com/repos/rbenv/ruby-build/releases/latest")?;
-    #[derive(Deserialize)]
-    struct Release {
-        tag_name: String,
+/// Resolve a repository's latest release tag without touching the
+/// rate-limited REST API: github.com/<owner>/<repo>/releases/latest is a web
+/// endpoint (generous limits) that 302-redirects to /releases/tag/<tag>.
+fn github_latest_tag(owner_repo: &str) -> FetchResult<String> {
+    let url = format!("https://github.com/{owner_repo}/releases/latest");
+    // No -L: the first response is a 302 whose Location header carries the tag.
+    let output = Command::new("curl")
+        .args(["-sI", "--max-time", "20", "-A", "ovm"])
+        .arg(&url)
+        .output()
+        .map_err(|e| error(format!("failed to probe {url}: {e}")))?;
+    if !output.status.success() {
+        return Err(error(format!(
+            "latest-release probe failed for {url}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )));
     }
-    let release: Release = serde_json::from_str(&body)
-        .map_err(|e| error(format!("invalid ruby-build release: {e}")))?;
-    Ok(release.tag_name)
+    let headers = String::from_utf8_lossy(&output.stdout);
+    headers
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .find(|(name, _)| name.trim().eq_ignore_ascii_case("location"))
+        .and_then(|(_, value)| value.trim().rsplit("/tag/").next().map(str::to_string))
+        .filter(|tag| !tag.is_empty())
+        .ok_or_else(|| error(format!("no release tag redirect from {url}")))
+}
+
+fn ruby_build_ref() -> FetchResult<String> {
+    github_latest_tag("rbenv/ruby-build")
 }
 
 pub fn executable_path(
@@ -2612,12 +2632,34 @@ fn require_file(path: &Path, message: &str) -> FetchResult<()> {
 }
 
 fn parse_checksums(contents: &str, artifact: &str) -> Option<String> {
-    contents.lines().find_map(|line| {
+    if let Some(sum) = contents.lines().find_map(|line| {
         let mut parts = line.split_whitespace();
         let checksum = parts.next()?;
         let file = parts.next()?.trim_start_matches('*');
         (file == artifact).then(|| checksum.to_string())
-    })
+    }) {
+        return Some(sum);
+    }
+    // PowerShell Get-FileHash format — deno publishes this for windows assets:
+    //   Algorithm : SHA256\r
+    //   Hash      : A450F28D...\r
+    //   Path      : C:\a\deno\deno\...\deno-x86_64-pc-windows-msvc.zip\r
+    let mut hash = None;
+    let mut path = None;
+    for line in contents.lines() {
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
+        match key.trim().to_ascii_lowercase().as_str() {
+            "hash" => hash = Some(value.trim().to_ascii_lowercase()),
+            "path" => path = Some(value.trim().replace('\\', "/")),
+            _ => {}
+        }
+    }
+    match (hash, path) {
+        (Some(hash), Some(path)) if path.ends_with(artifact) => Some(hash),
+        _ => None,
+    }
 }
 
 #[cfg(unix)]
@@ -2933,6 +2975,33 @@ fn python_asset(version: &str) -> FetchResult<GithubAsset> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn parse_checksums_reads_standard_sha256sum_format() {
+        let contents = "ca251cc3  deno-aarch64-apple-darwin.zip\n";
+        assert_eq!(
+            parse_checksums(contents, "deno-aarch64-apple-darwin.zip"),
+            Some("ca251cc3".to_string())
+        );
+    }
+
+    #[test]
+    fn parse_checksums_reads_powershell_getfilehash_format() {
+        let contents = "\r\nAlgorithm : SHA256\r\nHash      : A450F28DE01BCAD49005EB4A1963883E871C19A0A1F642292882E5D079F3482D\r\nPath      : C:\\a\\deno\\deno\\target\\release\\deno-x86_64-pc-windows-msvc.zip\r\n";
+        assert_eq!(
+            parse_checksums(contents, "deno-x86_64-pc-windows-msvc.zip"),
+            Some("a450f28de01bcad49005eb4a1963883e871c19a0a1f642292882e5d079f3482d".to_string())
+        );
+    }
+
+    #[test]
+    fn parse_checksums_rejects_mismatched_powershell_path() {
+        let contents = "Hash      : A450F2\r\nPath      : C:\\a\\other.zip\r\n";
+        assert_eq!(
+            parse_checksums(contents, "deno-x86_64-pc-windows-msvc.zip"),
+            None
+        );
+    }
+
     #[test]
     fn content_length_parses_last_header() {
         let headers = "HTTP/1.1 301 Moved\r\nContent-Length: 100\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 4200\r\n\r\n";

@@ -59,6 +59,11 @@ runs:
         # operate on the same installation the shims dispatch to.
         echo "RUSTUP_HOME=$(native "$HOME/.ovm/rustup-home")" >> "$GITHUB_ENV"
         echo "CARGO_HOME=$(native "$HOME/.ovm/cargo-home")" >> "$GITHUB_ENV"
+        # ovm authenticates api.github.com release resolution when a token is
+        # present; export it env-wide so direct `ovm install` invocations in
+        # later steps (not just this action's own install step) escape the
+        # 60-requests/hour unauthenticated budget shared across the runner.
+        echo "GITHUB_TOKEN=${{ github.token }}" >> "$GITHUB_ENV"
 
     - name: Sync runtimes from the lockfile
       shell: bash
