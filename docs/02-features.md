@@ -179,6 +179,11 @@ them to `PATH` for subsequent steps and syncs the lockfile when present.
   Windows uses copied `.exe` shims
 - argv[0] basename matching also works when the binary is hardlinked/renamed
 - Resolution performs no network access and no rc-file writes
+- Shimmed processes export `OVM_TOOLCHAIN_<TOOL>` with the resolved version
+  (mirroring `RUSTUP_TOOLCHAIN`), so nested shim invocations in the same
+  process tree reuse it instead of re-resolving pins from their own working
+  directory — cargo compiling registry crates spawns `rustc` with a cwd
+  inside the cache, where no project pin exists
 - `ovm bench` measures local resolution latency (`min`, mean, `p50`, `p95`,
   `max`) and exits nonzero when the mean exceeds 10ms
 

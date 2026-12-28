@@ -1808,6 +1808,7 @@ pub fn run_executable(
             .args(args)
             .env("RUSTUP_HOME", rustup_home(paths))
             .env("CARGO_HOME", cargo_home(paths))
+            .env(toolchain_env_var(tool), version)
             .status()
             .map_err(|e| io_error("failed to run rustup run", e));
     }
@@ -1894,6 +1895,21 @@ pub fn ensure_shims(paths: &OpenVmPaths, executables: &[String]) -> FetchResult<
     Ok(())
 }
 
+fn toolchain_env_var(tool: &str) -> String {
+    format!(
+        "OVM_TOOLCHAIN_{}",
+        tool.chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() {
+                    c.to_ascii_uppercase()
+                } else {
+                    '_'
+                }
+            })
+            .collect::<String>()
+    )
+}
+
 fn command_with_install_path(
     paths: &OpenVmPaths,
     tool: &str,
@@ -1952,6 +1968,11 @@ fn command_with_install_path(
             command.env("COREPACK_ENABLE_DOWNLOAD_PROMPT", "0");
         }
     }
+    // Toolchain inheritance (mirrors RUSTUP_TOOLCHAIN): nested shim
+    // invocations in this process tree reuse the resolved version instead of
+    // re-resolving pins from a cwd that may sit outside the project — cargo
+    // compiling registry crates spawns rustc from the cache directory.
+    command.env(toolchain_env_var(tool), version);
     command
 }
 

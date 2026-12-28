@@ -2226,8 +2226,34 @@ fn resolve_executable(
         .ok_or_else(|| format!("no plugin provides `{executable}`"))?;
     let tool = plugin.name.clone();
     let available = installed_versions(paths, &tool);
-    let resolution =
-        resolve(paths, &registry, &tool, cwd, &available).map_err(|error| error.to_string())?;
+    // Toolchain inheritance: a shimmed process exports OVM_TOOLCHAIN_<TOOL>
+    // for its children (mirroring RUSTUP_TOOLCHAIN), so nested invocations —
+    // rustc spawned by cargo inside a registry-cache cwd, node spawned by a
+    // package manager — reuse the parent's resolved version instead of
+    // re-resolving pins from a directory tree that has none.
+    let override_var = format!(
+        "OVM_TOOLCHAIN_{}",
+        tool.chars()
+            .map(|c| if c.is_ascii_alphanumeric() {
+                c.to_ascii_uppercase()
+            } else {
+                '_'
+            })
+            .collect::<String>()
+    );
+    let inherited = std::env::var(&override_var)
+        .ok()
+        .filter(|value| !value.is_empty() && available.iter().any(|v| v == value));
+    let resolution = if let Some(version) = inherited {
+        ovm_core::resolve::Resolution {
+            tool: tool.clone(),
+            req: version.clone(),
+            version,
+            source: ovm_core::resolve::ResolutionSource::Explicit,
+        }
+    } else {
+        resolve(paths, &registry, &tool, cwd, &available).map_err(|error| error.to_string())?
+    };
     let path =
         fetch::executable_path(paths, &tool, &resolution.version, executable).map_err(|error| {
             format!(
