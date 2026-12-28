@@ -104,6 +104,7 @@ jobs:
       # above, so matrix targets must be added explicitly — otherwise only
       # host-target builds work.
       - name: Install cross target
+        shell: bash
         # `ovm component add --target` only exists in binaries built after
         # this workflow — a bootstrap circularity when cutting the release
         # that introduces it. rustup operates on the same toolchain because
