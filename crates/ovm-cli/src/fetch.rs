@@ -983,6 +983,84 @@ fn install_go(paths: &OpenVmPaths, version: &str, dir: &Path) -> FetchResult<()>
     )
 }
 
+/// Rewrite python-build-standalone's baked-in build prefix (`/install`) to the
+/// real install directory. pyo3, setuptools and sysconfig consumers read
+/// `_sysconfigdata`/`config-*/Makefile` verbatim — unpatched, every native
+/// link step searches `-L /install/lib`, which does not exist. uv performs
+/// the same relocation when it installs these distributions. Replacement is
+/// boundary-aware so lookalikes (`/usr/bin/install`, `make install`) survive.
+fn relocate_python_installation(dir: &Path, final_prefix: &Path) -> FetchResult<()> {
+    let prefix = final_prefix.to_string_lossy().replace('\\', "/");
+    let mut patched = Vec::new();
+    let lib = dir.join("lib");
+    if let Ok(entries) = fs::read_dir(&lib) {
+        for entry in entries.flatten() {
+            let version_dir = entry.path();
+            if !version_dir.is_dir() {
+                continue;
+            }
+            for candidate in fs::read_dir(&version_dir).into_iter().flatten().flatten() {
+                let name = candidate.file_name();
+                let name = name.to_string_lossy();
+                if name.starts_with("_sysconfigdata") && name.ends_with(".py") {
+                    patched.push(candidate.path());
+                }
+                if name.starts_with("config-") {
+                    let makefile = candidate.path().join("Makefile");
+                    if makefile.is_file() {
+                        patched.push(makefile);
+                    }
+                }
+            }
+            // stale bytecode must not shadow the patched source
+            let pycache = version_dir.join("__pycache__");
+            if let Ok(cache_entries) = fs::read_dir(&pycache) {
+                for cache in cache_entries.flatten() {
+                    let name = cache.file_name();
+                    if name.to_string_lossy().starts_with("_sysconfigdata") {
+                        let _ = fs::remove_file(cache.path());
+                    }
+                }
+            }
+        }
+    }
+    for path in patched {
+        let text =
+            fs::read_to_string(&path).map_err(|e| io_error("failed to read sysconfig data", e))?;
+        fs::write(&path, relocate_install_prefix(&text, &prefix))
+            .map_err(|e| io_error("failed to rewrite sysconfig data", e))?;
+    }
+    Ok(())
+}
+
+fn relocate_install_prefix(text: &str, prefix: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(index) = rest.find("/install") {
+        let before = &rest[..index];
+        let at = &rest[index..];
+        let boundary_before = before
+            .chars()
+            .last()
+            .is_none_or(|c| matches!(c, '\'' | '"' | ' ' | '\t' | '=' | ':' | '\n' | '('));
+        let after = &at["/install".len()..];
+        let boundary_after = after
+            .chars()
+            .next()
+            .is_none_or(|c| matches!(c, '/' | '\'' | '"' | ' ' | '\t' | ':' | '\n' | ')'));
+        out.push_str(before);
+        if boundary_before && boundary_after {
+            out.push_str(prefix);
+            rest = after;
+        } else {
+            out.push_str("/install");
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 fn install_python(paths: &OpenVmPaths, version: &str, dir: &Path) -> FetchResult<()> {
     let asset = python_asset(version)?;
     let archive = paths.cache_dir().join(&asset.name);
@@ -996,6 +1074,15 @@ fn install_python(paths: &OpenVmPaths, version: &str, dir: &Path) -> FetchResult
         verify_download(&archive, hex_digest)?;
     }
     extract_tar_gz(&archive, dir)?;
+    // The tree is renamed verbatim from staging to the final prefix at
+    // activation, so relocation must write the FINAL path even though the
+    // content still lives in staging — same trap as the ruby staging compile.
+    // Scan the staging tree but write the final prefix: content is renamed
+    // verbatim at activation, so paths must point at where they WILL live.
+    relocate_python_installation(
+        dir,
+        &paths.install_dir(Runtime::Python.canonical(), version),
+    )?;
     if cfg!(windows) {
         require_file(
             &dir.join("python.exe"),
@@ -2975,6 +3062,23 @@ fn python_asset(version: &str) -> FetchResult<GithubAsset> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn relocate_install_prefix_rewrites_boundary_occurrences() {
+        let input = "'/install/lib' and /install/lib/python3.15t plus '--prefix=/install'";
+        let out = relocate_install_prefix(input, "/home/u/.ovm/installs/python/3.15.3");
+        assert!(out.contains("'/home/u/.ovm/installs/python/3.15.3/lib'"));
+        assert!(out.contains("/home/u/.ovm/installs/python/3.15.3/lib/python3.15t"));
+        assert!(out.contains("'--prefix=/home/u/.ovm/installs/python/3.15.3'"));
+    }
+
+    #[test]
+    fn relocate_install_prefix_spares_lookalikes() {
+        let input = "INSTALL = /usr/bin/install -c\nmake install prefix=/x\n";
+        let out = relocate_install_prefix(input, "/pfx");
+        assert!(out.contains("/usr/bin/install -c"));
+        assert!(out.contains("make install prefix=/x"));
+    }
+
     #[test]
     fn parse_checksums_reads_standard_sha256sum_format() {
         let contents = "ca251cc3  deno-aarch64-apple-darwin.zip\n";
