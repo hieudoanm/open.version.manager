@@ -16,8 +16,8 @@ path = "src/main.rs"
 # Standalone crate: excluded from the root Cargo workspace (Rune is pinned by
 # git revision and the app carries its own Cargo.lock).
 [dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "3ef0d1dad6c80f5cf9559a62d071a15af6bfab5b" }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "3ef0d1dad6c80f5cf9559a62d071a15af6bfab5b", default-features = false, features = ["shell-layout", "table", "extra-widgets"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "285b6d014608803b44bc9ebb90dcd275b803fa38" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "285b6d014608803b44bc9ebb90dcd275b803fa38", default-features = false, features = ["shell-layout", "table", "extra-widgets"] }
 ovm-core = { path = "../../../../crates/ovm-core" }
 ovm-cli = { path = "../../../../crates/ovm-cli", default-features = false }
 toml = "=1.2.3"
