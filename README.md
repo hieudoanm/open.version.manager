@@ -25,7 +25,7 @@
 
 | OVM Desktop | Landing |
 | --- | --- |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="packages/apps/desktop/rune/e2e/screenshots/dark/01-overview.png"><img alt="OVM Desktop — installed toolchains and versions overview" src="packages/apps/desktop/rune/e2e/screenshots/light/01-overview.png"></picture> | ![OpenVM landing site](packages/landing/screenshots/00-home.png) |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="packages/apps/cross/rune/e2e/screenshots/dark/01-overview.png"><img alt="OVM Desktop — installed toolchains and versions overview" src="packages/apps/cross/rune/e2e/screenshots/light/01-overview.png"></picture> | ![OpenVM landing site](packages/landing/screenshots/00-home.png) |
 
 ## What it does
 
@@ -97,11 +97,11 @@ and a doctor view.
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)"
-      srcset="packages/apps/desktop/rune/e2e/screenshots/dark/01-overview.png" />
+      srcset="packages/apps/cross/rune/e2e/screenshots/dark/01-overview.png" />
     <source media="(prefers-color-scheme: light)"
-      srcset="packages/apps/desktop/rune/e2e/screenshots/light/01-overview.png" />
+      srcset="packages/apps/cross/rune/e2e/screenshots/light/01-overview.png" />
     <img width="720" alt="OVM Desktop: tool sidebar and detail pane"
-      src="packages/apps/desktop/rune/e2e/screenshots/dark/01-overview.png" />
+      src="packages/apps/cross/rune/e2e/screenshots/dark/01-overview.png" />
   </picture>
 </p>
 
@@ -116,7 +116,7 @@ open.version.manager/
 │   ├── ovm-core/      # library: config, plugin registry, resolution, lockfile
 │   └── ovm-cli/       # `ovm` binary + library (clap CLI, shim dispatch)
 ├── packages/
-│   ├── apps/desktop/rune/ # OVM Desktop native console (`ovm-desktop`)
+│   ├── apps/cross/rune/ # OVM Desktop native console (`ovm-desktop`)
 │   └── landing/           # Next.js static-export site → GitHub Pages
 ├── assets/            # branding SVG sources + generated PNGs
 ├── docs/              # numbered product/engineering spec series

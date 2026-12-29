@@ -149,7 +149,7 @@ macOS runner capacity dominates CI wall-clock time.
 
 - `crates/ovm-core/` — core library: config, plugins, resolution, lockfile.
 - `crates/ovm-cli/` — `ovm` CLI binary, installers, shims, TUI and MCP server.
-- `packages/apps/desktop/rune/` — OVM Desktop (`ovm-desktop`) native console.
+- `packages/apps/cross/rune/` — OVM Desktop (`ovm-desktop`) native console.
 - `packages/landing/` — static Next.js landing site.
 - `assets/` — branding sources and generated images.
 - `docs/` — product and engineering specification.
@@ -162,6 +162,6 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 pnpm typecheck && pnpm lint && pnpm test && pnpm build
 
-cd packages/apps/desktop/rune
+cd packages/apps/cross/rune
 cargo fmt -- --check && cargo clippy --all-targets -- -D warnings && cargo test
 ```

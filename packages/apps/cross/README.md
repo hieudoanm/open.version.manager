@@ -1,4 +1,4 @@
-# packages/apps/desktop
+# packages/apps/cross
 
 Desktop applications for OpenVM.
 

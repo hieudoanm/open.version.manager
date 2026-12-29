@@ -1,4 +1,4 @@
-# AGENTS.md — packages/apps/desktop/rune
+# AGENTS.md — packages/apps/cross/rune
 
 Native Rust/Rune desktop console for OpenVM. Package and binary
 `ovm-desktop`; display name `OVM Desktop`. No webview — tool list, version

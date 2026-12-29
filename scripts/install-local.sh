@@ -101,7 +101,7 @@ fi
 
 desktop_app_path=""
 if [[ "$want_desktop" == true ]]; then
-  desktop_dir="${ROOT}/packages/apps/desktop/rune"
+  desktop_dir="${ROOT}/packages/apps/cross/rune"
   package_script="${desktop_dir}/scripts/package-app.sh"
   [[ -x "$package_script" ]] || die "desktop packager not found at ${package_script}"
 

@@ -9,7 +9,7 @@ written in Rust, plus a native desktop console and Next.js static landing site.
   version resolution, lockfiles.
 - `crates/ovm-cli/` — `ovm` binary and library: clap CLI, runtime installers,
   shim dispatch, TUI, reports and MCP server.
-- `packages/apps/desktop/rune/` — standalone OVM Desktop crate (`ovm-desktop`).
+- `packages/apps/cross/rune/` — standalone OVM Desktop crate (`ovm-desktop`).
 - `packages/landing/` — Next.js static-export site
   (`@open.version.manager/landing`).
 - `assets/` — canonical branding SVGs and generated PNGs.
@@ -34,7 +34,7 @@ pnpm typecheck && pnpm lint && pnpm test && pnpm build
 ```
 
 (or `make check` for the CLI + landing gate). Desktop changes must also pass
-from `packages/apps/desktop/rune`:
+from `packages/apps/cross/rune`:
 
 ```sh
 cargo fmt -- --check

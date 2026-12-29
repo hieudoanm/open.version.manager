@@ -23,7 +23,7 @@ static-export landing site.
   thin binary + shim dispatch
   (argv[0] stem matching a plugin executable re-dispatches to `ovm shim <tool>`).
   Own `AGENTS.md`.
-- `packages/apps/desktop/rune/` — `ovm-desktop` package and binary (`OVM
+- `packages/apps/cross/rune/` — `ovm-desktop` package and binary (`OVM
   Desktop` display name): native Rune/rune-kit console over `ovm-core` +
   `ovm-cli`'s `fetch`/`report` modules. Standalone crate (excluded from the workspace,
   own `Cargo.lock`). Own `AGENTS.md`. Because it is standalone, every Rust
@@ -36,7 +36,7 @@ static-export landing site.
   `packages/landing/public/` is generated output, never hand-edit.
 - `docs/` — numbered spec series `00-overview` … `12-operations`.
 - `.github/workflows/` — `ci-cli.yaml` (CLI gate incl. Windows quality),
-  `ci-desktop-rune.yaml` (desktop gate), `ci-landing.yaml` (landing + Pages deploy),
+  `ci-cross-rune.yaml` (desktop gate), `ci-landing.yaml` (landing + Pages deploy),
   `ci-release.yaml` (binary/DMG releases).
 - `scripts/` — reserved for install/release helpers.
 

@@ -4,7 +4,7 @@ members = [
     "crates/ovm-core",
     "crates/ovm-cli",
 ]
-exclude = ["packages/apps/desktop/rune"]
+exclude = ["packages/apps/cross/rune"]
 
 [workspace.package]
 version = "0.0.1"
