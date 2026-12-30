@@ -55,3 +55,27 @@ cargo test
 - Landing: `output: "export"` stays; production `basePath` is
   `/open.version.manager`.
 - No Devin/AI attribution in commits or PRs.
+
+## Cutting a release
+
+Binary artifacts are produced continuously: `CI / CLI` compiles every CLI
+target and `CI / Desktop / Rune` packages the desktop app on each master
+push, both uploading artifacts. The manually dispatched `CI / Release`
+workflow only collects the newest green artifacts — preferring runs at the
+HEAD sha, falling back to the most recent successful run on the default
+branch — generates `SHA256SUMS` and creates the GitHub release:
+
+```sh
+scripts/release.sh            # tag "latest" from the default branch
+scripts/release.sh v0.1.0     # a versioned tag
+```
+
+The rolling `latest` tag is the channel consumed by `scripts/install.sh`,
+`ovm self-update` and the composite GitHub Action. Because the release job
+only collects and publishes, it completes in about a minute — it never waits
+on CI: if no run at the HEAD sha has finished yet, it publishes the freshest
+successful artifacts instead. Artifacts expire after a few days, so a release
+cut long after the last push may find nothing and skip that source. Cross-compilation targets are installed explicitly in
+the CI build matrix because the repository `rust-toolchain.toml` overrides
+the toolchain that action targets are added to; do not remove that step.
+macOS runner capacity dominates CI wall-clock time.

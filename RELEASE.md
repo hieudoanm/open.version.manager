@@ -7,8 +7,7 @@ includes a terminal UI, reproducible lockfile sync, diagnostics, benchmarks,
 offline/mirror controls and an MCP server for editor/agent integrations.
 
 This document describes the published release artifacts and how to install,
-verify and upgrade them. Maintainers cutting a release should read
-[Cutting a release](#cutting-a-release) at the end.
+verify and upgrade them.
 
 ## Download
 
@@ -119,49 +118,4 @@ ovm cache prune --dry-run  # review unreferenced archive cleanup
 ovm component add rustfmt clippy
 ovm bench node             # shim resolution latency
 ovm mcp                    # stdio MCP server
-```
-
-## Cutting a release
-
-Binary artifacts are produced continuously: `CI / CLI` compiles every CLI
-target and `CI / Desktop / Rune` packages the desktop app on each master
-push, both uploading artifacts. The manually dispatched `CI / Release`
-workflow only collects the newest green artifacts — preferring runs at the
-HEAD sha, falling back to the most recent successful run on the default
-branch — generates `SHA256SUMS` and creates the GitHub release:
-
-```sh
-scripts/release.sh            # tag "latest" from the default branch
-scripts/release.sh v0.1.0     # a versioned tag
-```
-
-The rolling `latest` tag is the channel consumed by `scripts/install.sh`,
-`ovm self-update` and the composite GitHub Action. Because the release job
-only collects and publishes, it completes in about a minute — it never waits
-on CI: if no run at the HEAD sha has finished yet, it publishes the freshest
-successful artifacts instead. Artifacts expire after a few days, so a release
-cut long after the last push may find nothing and skip that source. Cross-compilation targets are installed explicitly in
-the CI build matrix because the repository `rust-toolchain.toml` overrides
-the toolchain that action targets are added to; do not remove that step.
-macOS runner capacity dominates CI wall-clock time.
-
-## Repository layout
-
-- `crates/ovm-core/` — core library: config, plugins, resolution, lockfile.
-- `crates/ovm-cli/` — `ovm` CLI binary, installers, shims, TUI and MCP server.
-- `packages/apps/cross/rune/` — OVM Desktop (`ovm-desktop`) native console.
-- `packages/landing/` — static Next.js landing site.
-- `assets/` — branding sources and generated images.
-- `docs/` — product and engineering specification.
-
-## Validation
-
-```sh
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-pnpm typecheck && pnpm lint && pnpm test && pnpm build
-
-cd packages/apps/cross/rune
-cargo fmt -- --check && cargo clippy --all-targets -- -D warnings && cargo test
 ```

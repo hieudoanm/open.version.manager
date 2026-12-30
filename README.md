@@ -108,21 +108,6 @@ and a doctor view.
 The demo GIFs are generated with [vhs](https://github.com/charmbracelet/vhs);
 regenerate them with `assets/demo/record.sh`.
 
-## Repository layout
-
-```text
-open.version.manager/
-├── crates/
-│   ├── ovm-core/      # library: config, plugin registry, resolution, lockfile
-│   └── ovm-cli/       # `ovm` binary + library (clap CLI, shim dispatch)
-├── packages/
-│   ├── apps/cross/rune/ # OVM Desktop native console (`ovm-desktop`)
-│   └── landing/           # Next.js static-export site → GitHub Pages
-├── assets/            # branding SVG sources + generated PNGs
-├── docs/              # numbered product/engineering spec series
-└── .github/workflows/ # CI: CLI, desktop, landing build/deploy, release
-```
-
 ## Quick start
 
 ```sh
@@ -164,26 +149,6 @@ OVM_OFFLINE=1 ovm sync                     # cache-only direct-archive installs
 OVM_MIRROR=https://mirror.example ovm install node 22
 ovm self-update                            # explicit, checksum-verified update
 ```
-
-
-## Commands
-
-```bash
-# Rust workspace
-cargo build --workspace
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
-cargo fmt --all -- --check
-
-# JS workspace (landing)
-pnpm install
-pnpm typecheck && pnpm lint && pnpm test && pnpm build
-
-# Everything
-make check
-```
-
-See `AGENTS.md` for agent conventions and `docs/` for the full specification.
 
 ## GitHub Action
 
