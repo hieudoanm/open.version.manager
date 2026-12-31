@@ -19,7 +19,8 @@ static-export landing site.
   inventory/doctor/outdated data, `src/mcp.rs` stdio MCP server,
   `src/tui/` ratatui terminal UI, `src/fetch.rs` runtime
   download/install/execution backends
-  (Node.js, Go, Python 3, Rust, Java, Kotlin, Bun, Deno, Ruby), `src/main.rs`
+  (Node.js, Go, Python 3, Rust, Java, Kotlin, Gradle, Android SDK/NDK, dotnet,
+  Bun, Deno, Ruby), `src/main.rs`
   thin binary + shim dispatch
   (argv[0] stem matching a plugin executable re-dispatches to `ovm shim <tool>`).
   Own `AGENTS.md`.

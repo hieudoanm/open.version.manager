@@ -82,6 +82,10 @@
   with SHA-1 verification. Upstream release labels (`r29`, `r27c`) normalize
   to the numeric release line; the action exports `NDK_HOME` and
   `ANDROID_NDK_HOME`
+- dotnet SDK: archives resolved from the official Microsoft release-metadata
+  index (`builds.dotnet.microsoft.com`) with upstream SHA-512 checksum
+  verification. The per-rid archives keep the `dotnet` host at the install
+  root next to `sdk/`/`host/`/`shared/`; the action exports `DOTNET_ROOT`
 - Bun: single-binary `bun-<os>-<arch>.zip` archives from oven-sh/bun GitHub
   releases with `SHASUMS256.txt` verification; `bunx` is provided as a hardlink
   to `bun` (Bun dispatches on `argv[0]`)

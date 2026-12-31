@@ -127,6 +127,11 @@ impl Registry {
                 "https://dl.google.com/android/repository/repository2-1.xml",
             ),
             (
+                "dotnet",
+                &["dotnet"],
+                "https://builds.dotnet.microsoft.com/dotnet/release-metadata/releases-index.json",
+            ),
+            (
                 "android-ndk",
                 &["ndk-build", "ndk-gdb"],
                 "https://dl.google.com/android/repository/repository2-1.xml",

@@ -14,7 +14,9 @@
 - `src/fetch.rs` — runtime installers and network/archive behavior. Builtins:
   Node.js (`nodejs.org`), Go (`go.dev`/`dl.google.com`), Python 3
   (`python-build-standalone`), Rust (an OVM-local rustup bootstrap), Java
-  (Adoptium), Kotlin (JetBrains release archives), Bun and Deno (GitHub
+  (Adoptium), Kotlin (JetBrains release archives), Gradle
+  (services.gradle.org), Android SDK/NDK (Google repository index), dotnet
+  SDK (Microsoft release-metadata index), Bun and Deno (GitHub
   release binaries) and Ruby (`ruby-build` source compile via
   `RUBY_BUILD_DEFINITIONS`). Swift is registered but refuses install — toolchains
   belong to swiftly. Archives

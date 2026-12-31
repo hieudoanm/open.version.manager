@@ -112,6 +112,19 @@ runs:
             fi
           fi
         done
+        # The dotnet host resolves its SDK root from the executable path, but
+        # MSBuild tasks, NUglify and several test runners probe DOTNET_ROOT
+        # directly; x64/arm64 variants are unnecessary for the single-arch
+        # installs ovm performs.
+        for tool in dotnet; do
+          root="$HOME/.ovm/installs/$tool"
+          if [ -d "$root" ]; then
+            latest="$(ls "$root" | grep -v '^\.' | sort -V | tail -1)"
+            if [ -n "$latest" ]; then
+              echo "DOTNET_ROOT=$(native "$root/$latest")" >> "$GITHUB_ENV"
+            fi
+          fi
+        done
         # Android tooling locates the SDK/NDK through environment variables
         # rather than PATH. ANDROID_HOME/ANDROID_SDK_ROOT both remain in use
         # across gradle plugins and tauri; NDK_HOME/ANDROID_NDK_HOME cover the

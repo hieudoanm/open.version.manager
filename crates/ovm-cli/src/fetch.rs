@@ -5,7 +5,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+use sha2::{Digest, Sha256, Sha512};
 
 use ovm_core::{OpenVmPaths, Version};
 
@@ -25,6 +25,7 @@ pub enum Runtime {
     Gradle,
     AndroidSdk,
     AndroidNdk,
+    DotNet,
 }
 
 impl Runtime {
@@ -44,6 +45,7 @@ impl Runtime {
             "gradle" => Some(Self::Gradle),
             "android-sdk" | "sdkmanager" | "avdmanager" => Some(Self::AndroidSdk),
             "android-ndk" | "ndk" | "ndk-build" => Some(Self::AndroidNdk),
+            "dotnet" | "dotnet-sdk" => Some(Self::DotNet),
             _ => None,
         }
     }
@@ -64,6 +66,7 @@ impl Runtime {
             Self::Gradle => "gradle",
             Self::AndroidSdk => "android-sdk",
             Self::AndroidNdk => "android-ndk",
+            Self::DotNet => "dotnet",
         }
     }
 
@@ -84,9 +87,13 @@ impl Runtime {
             Self::Kotlin => req.trim_start_matches('v').to_string(),
             Self::Bun => req.trim_start_matches("bun-").to_string(),
             Self::Deno => req.trim_start_matches("deno-").to_string(),
-            Self::Rust | Self::Swift | Self::Ruby | Self::Uv | Self::Gradle | Self::AndroidSdk => {
-                req.to_string()
-            }
+            Self::Rust
+            | Self::Swift
+            | Self::Ruby
+            | Self::Uv
+            | Self::Gradle
+            | Self::AndroidSdk
+            | Self::DotNet => req.to_string(),
             // ndk releases are labelled r<major><letter> upstream (r27c, r29);
             // the sdk repository indexes them numerically, so `r27c` resolves
             // like the release line `27`.
@@ -390,6 +397,7 @@ pub fn remote_versions(tool: &str) -> FetchResult<Vec<String>> {
         Runtime::Gradle => gradle_versions(),
         Runtime::AndroidSdk => android_repository_versions("cmdline-tools"),
         Runtime::AndroidNdk => android_repository_versions("ndk"),
+        Runtime::DotNet => dotnet_versions(),
     }
 }
 
@@ -666,6 +674,7 @@ pub fn install(paths: &OpenVmPaths, tool: &str, version: &str) -> FetchResult<Pa
         Runtime::Gradle => install_gradle(paths, version, &staging),
         Runtime::AndroidSdk => install_android_sdk(paths, version, &staging),
         Runtime::AndroidNdk => install_android_ndk(paths, version, &staging),
+        Runtime::DotNet => install_dotnet(paths, version, &staging),
     };
     if let Err(err) = result {
         let _ = fs::remove_dir_all(&staging);
@@ -794,6 +803,7 @@ pub fn install_present(paths: &OpenVmPaths, runtime: Runtime, version: &str) -> 
         )
         .is_file(),
         Runtime::AndroidNdk => platform_executable_path(&dir, "ndk-build").is_file(),
+        Runtime::DotNet => platform_executable_path(&dir, "dotnet").is_file(),
         Runtime::Ruby => executable_in_bin(&dir, "ruby").is_file(),
         Runtime::Swift => false,
     }
@@ -2015,6 +2025,215 @@ fn install_gradle(paths: &OpenVmPaths, version: &str, dir: &Path) -> FetchResult
 }
 
 // ---------------------------------------------------------------------------
+// dotnet SDK
+//
+// Microsoft indexes every release channel in a machine-readable metadata
+// document (the same one the dotnet-install scripts consume). Each channel
+// document carries the per-release SDK entries with rid-specific archive
+// URLs and sha512 hashes, so one upstream source answers both version
+// listing and artifact resolution. Unix archives are tar.gz, Windows zip;
+// both keep the dotnet host at the archive root next to sdk/, host/ and
+// shared/, so extraction must not strip components and the executable must
+// resolve at the install root.
+// ---------------------------------------------------------------------------
+
+const DOTNET_RELEASES_INDEX: &str =
+    "https://builds.dotnet.microsoft.com/dotnet/release-metadata/releases-index.json";
+
+#[derive(Debug, Deserialize)]
+struct DotnetReleasesIndex {
+    #[serde(rename = "releases-index")]
+    releases_index: Vec<DotnetChannel>,
+}
+
+#[derive(Debug, Deserialize)]
+struct DotnetChannel {
+    #[serde(rename = "channel-version")]
+    #[allow(dead_code)]
+    channel_version: String,
+    #[serde(rename = "releases.json")]
+    releases_json: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct DotnetChannelReleases {
+    releases: Vec<DotnetRelease>,
+}
+
+#[derive(Debug, Deserialize)]
+struct DotnetRelease {
+    sdk: Option<DotnetSdk>,
+    sdks: Option<Vec<DotnetSdk>>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct DotnetSdk {
+    version: String,
+    files: Option<Vec<DotnetSdkFile>>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct DotnetSdkFile {
+    rid: String,
+    url: String,
+    hash: String,
+}
+
+fn dotnet_sdks() -> FetchResult<Vec<DotnetSdk>> {
+    let body = download_string(DOTNET_RELEASES_INDEX)?;
+    let index: DotnetReleasesIndex = serde_json::from_str(&body)
+        .map_err(|e| error(format!("invalid dotnet release index: {e}")))?;
+    let mut sdks = Vec::new();
+    for channel in &index.releases_index {
+        let Ok(body) = download_string(&channel.releases_json) else {
+            continue;
+        };
+        let Ok(document) = serde_json::from_str::<DotnetChannelReleases>(&body) else {
+            continue;
+        };
+        for release in document.releases {
+            if let Some(sdk) = release.sdk {
+                sdks.push(sdk);
+            }
+            if let Some(extra) = release.sdks {
+                sdks.extend(extra);
+            }
+        }
+    }
+    Ok(sdks)
+}
+
+fn dotnet_versions() -> FetchResult<Vec<String>> {
+    let mut versions: Vec<String> = dotnet_sdks()?.into_iter().map(|sdk| sdk.version).collect();
+    versions.sort_by(|a, b| compare_versions(b, a));
+    versions.dedup();
+    Ok(versions)
+}
+
+fn dotnet_rid() -> FetchResult<&'static str> {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => Ok("osx-arm64"),
+        ("macos", "x86_64") => Ok("osx-x64"),
+        ("linux", "aarch64") if cfg!(target_env = "musl") => Ok("linux-musl-arm64"),
+        ("linux", "aarch64") => Ok("linux-arm64"),
+        ("linux", "x86_64") if cfg!(target_env = "musl") => Ok("linux-musl-x64"),
+        ("linux", "x86_64") => Ok("linux-x64"),
+        ("windows", "aarch64") => Ok("win-arm64"),
+        ("windows", "x86_64") => Ok("win-x64"),
+        (os, arch) => Err(error(format!("unsupported dotnet target: {arch}-{os}"))),
+    }
+}
+
+fn select_dotnet_archive<'a>(
+    files: &'a [DotnetSdkFile],
+    rid: &str,
+    extension: &str,
+) -> Option<&'a DotnetSdkFile> {
+    // A rid can appear more than once per release: macOS ships both a .pkg
+    // installer and the tar.gz archive. Only the plain archive extraction
+    // layout matches ovm installs.
+    files
+        .iter()
+        .find(|file| file.rid == rid && file.url.ends_with(extension))
+}
+
+fn dotnet_sdk_archive(version: &str) -> FetchResult<(String, String, String)> {
+    let rid = dotnet_rid()?;
+    let extension = if cfg!(windows) { ".zip" } else { ".tar.gz" };
+    for sdk in dotnet_sdks()? {
+        if sdk.version != version {
+            continue;
+        }
+        if let Some(file) = sdk
+            .files
+            .as_ref()
+            .and_then(|files| select_dotnet_archive(files, rid, extension))
+        {
+            return Ok((file.url.clone(), file.hash.clone(), rid.to_string()));
+        }
+    }
+    Err(error(format!(
+        "no dotnet SDK {version} archive published for {rid}"
+    )))
+}
+
+fn install_dotnet(paths: &OpenVmPaths, version: &str, dir: &Path) -> FetchResult<()> {
+    let (url, hash, _) = dotnet_sdk_archive(version)?;
+    let name = url
+        .rsplit('/')
+        .next()
+        .unwrap_or("dotnet-sdk.tar.gz")
+        .to_string();
+    let archive = paths.cache_dir().join(&name);
+    download_file_once(&url, &archive)?;
+    verify_download_sha512(&archive, &hash)?;
+    if cfg!(windows) {
+        extract_zip(&archive, dir)?;
+    } else {
+        extract_tar_gz_flat(&archive, dir)?;
+    }
+    require_file(
+        &platform_executable_path(dir, "dotnet"),
+        "dotnet SDK install did not contain the dotnet host at its root",
+    )?;
+    write_provenance(
+        dir,
+        "dotnet",
+        version,
+        vec![install_artifact(name, url, Some(hash))],
+    )
+}
+
+fn extract_tar_gz_flat(archive: &Path, destination: &Path) -> FetchResult<()> {
+    progress(format!("extracting {}", archive.display()));
+    if destination.exists() {
+        fs::remove_dir_all(destination).map_err(|e| io_error("failed to replace install", e))?;
+    }
+    fs::create_dir_all(destination).map_err(|e| io_error("failed to create install dir", e))?;
+    let mut command = Command::new("tar");
+    command.arg("-xzf").arg(archive).arg("-C").arg(destination);
+    let status = match extract_tar_with_progress(&mut command, archive) {
+        Ok(status) => status,
+        Err(err) => {
+            let _ = fs::remove_dir_all(destination);
+            return Err(err);
+        }
+    };
+    if !status.success() {
+        let _ = fs::remove_dir_all(destination);
+        return Err(error(format!("failed to extract {}", archive.display())));
+    }
+    progress(format!("extracted {}", archive.display()));
+    Ok(())
+}
+
+fn verify_download_sha512(path: &Path, expected: &str) -> FetchResult<()> {
+    let mut file =
+        fs::File::open(path).map_err(|e| io_error("failed to open checksum input", e))?;
+    let mut hasher = Sha512::new();
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        let read = file
+            .read(&mut buffer)
+            .map_err(|e| io_error("failed to hash download", e))?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    let actual = hex::encode(hasher.finalize());
+    if !actual.eq_ignore_ascii_case(expected.trim()) {
+        let _ = fs::remove_file(path);
+        return Err(error(format!(
+            "checksum mismatch for {}: expected sha512 {}, got {actual}",
+            path.display(),
+            expected.trim()
+        )));
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
 // Android SDK / NDK
 //
 // Both are indexed in the same machine-readable repository document that
@@ -2065,7 +2284,11 @@ fn android_archives(prefix: &str) -> FetchResult<Vec<AndroidArchive>> {
 /// Pure scanner over the repository document, split out for testing: the
 /// document structure has been stable for a decade, and failing to find any
 /// archive errors out at resolution time rather than guessing.
-fn scan_android_archives(xml: &str, prefix: &str, host_os: &str) -> FetchResult<Vec<AndroidArchive>> {
+fn scan_android_archives(
+    xml: &str,
+    prefix: &str,
+    host_os: &str,
+) -> FetchResult<Vec<AndroidArchive>> {
     let host = format!("<host-os>{host_os}</host-os>");
     let marker = format!("<remotePackage path=\"{prefix};");
     let mut archives = Vec::new();
@@ -2380,6 +2603,12 @@ pub fn executable_path(
             &install_dir.join("cmdline-tools").join("latest").join("bin"),
             executable,
         );
+    }
+    if Runtime::from_tool(tool) == Some(Runtime::DotNet) && !path.is_file() {
+        // The dotnet SDK archive keeps the dotnet host at its root next to
+        // sdk/, host/ and shared/; the host self-locates its install root
+        // from the executable path, so it must not be moved into bin/.
+        path = platform_executable_path(&install_dir, executable);
     }
     if Runtime::from_tool(tool) == Some(Runtime::AndroidNdk) && !path.is_file() {
         // ndk-build/ndk-gdb are scripts at the NDK root; moving them into bin/
@@ -3755,10 +3984,42 @@ mod tests {
     fn android_ndk_normalize_accepts_upstream_release_labels() {
         assert_eq!(Runtime::AndroidNdk.normalize("r27c"), "27");
         assert_eq!(Runtime::AndroidNdk.normalize("r29"), "29");
-        assert_eq!(Runtime::AndroidNdk.normalize("29.0.14206865"), "29.0.14206865");
+        assert_eq!(
+            Runtime::AndroidNdk.normalize("29.0.14206865"),
+            "29.0.14206865"
+        );
         assert_eq!(Runtime::AndroidNdk.normalize("latest"), "latest");
     }
-
-
+    #[test]
+    fn dotnet_archive_selection_prefers_plain_archives_over_pkg_installers() {
+        let json = r#"{
+            "version": "11.0.101",
+            "files": [
+                {
+                    "rid": "osx-arm64",
+                    "url": "https://builds.dotnet.microsoft.com/dotnet/Sdk/11.0.101/dotnet-sdk-11.0.101-osx-arm64.pkg",
+                    "hash": "pkgsha"
+                },
+                {
+                    "rid": "osx-arm64",
+                    "url": "https://builds.dotnet.microsoft.com/dotnet/Sdk/11.0.101/dotnet-sdk-11.0.101-osx-arm64.tar.gz",
+                    "hash": "tarsha"
+                },
+                {
+                    "rid": "win-x64",
+                    "url": "https://builds.dotnet.microsoft.com/dotnet/Sdk/11.0.101/dotnet-sdk-11.0.101-win-x64.zip",
+                    "hash": "zipsha"
+                }
+            ]
+        }"#;
+        let sdk: DotnetSdk = serde_json::from_str(json).unwrap();
+        let files = sdk.files.as_deref().unwrap();
+        let picked = select_dotnet_archive(files, "osx-arm64", ".tar.gz").unwrap();
+        assert!(picked.url.ends_with(".tar.gz"));
+        assert_eq!(picked.hash, "tarsha");
+        let windows = select_dotnet_archive(files, "win-x64", ".zip").unwrap();
+        assert_eq!(windows.hash, "zipsha");
+        assert!(select_dotnet_archive(files, "linux-x64", ".tar.gz").is_none());
+        assert!(select_dotnet_archive(files, "osx-arm64", ".zip").is_none());
+    }
 }
-
