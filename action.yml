@@ -112,4 +112,24 @@ runs:
             fi
           fi
         done
+        # Android tooling locates the SDK/NDK through environment variables
+        # rather than PATH. ANDROID_HOME/ANDROID_SDK_ROOT both remain in use
+        # across gradle plugins and tauri; NDK_HOME/ANDROID_NDK_HOME cover the
+        # two conventions tauri and cargo ndk check.
+        for tool in android-sdk android-ndk; do
+          root="$HOME/.ovm/installs/$tool"
+          if [ -d "$root" ]; then
+            latest="$(ls "$root" | grep -v '^\.' | sort -V | tail -1)"
+            if [ -n "$latest" ]; then
+              home="$(native "$root/$latest")"
+              if [ "$tool" = android-sdk ]; then
+                echo "ANDROID_HOME=$home" >> "$GITHUB_ENV"
+                echo "ANDROID_SDK_ROOT=$home" >> "$GITHUB_ENV"
+              else
+                echo "NDK_HOME=$home" >> "$GITHUB_ENV"
+                echo "ANDROID_NDK_HOME=$home" >> "$GITHUB_ENV"
+              fi
+            fi
+          fi
+        done
 

@@ -30,10 +30,13 @@
 ## What it does
 
 - `ovm install node@22 python@3.13` — install checksum-verified Node.js,
-  Python 3, Go, Rust, Java, Kotlin, Bun, Deno and Ruby toolchains through
-  verified staging directories with rollback recovery (Swift is registered but
-  delegates to swiftly); Node installs include Corepack-backed `pnpm` and
-  `yarn` shims
+  Python 3, Go, Rust, Java, Kotlin, Bun, Deno, Ruby, uv, Gradle and Android
+  SDK/NDK toolchains through verified staging directories with rollback
+  recovery (Swift is registered but delegates to swiftly); Node installs
+  include Corepack-backed `pnpm` and `yarn` shims; Android SDK installs use
+  the `<sdk>/cmdline-tools/latest/` layout so `sdkmanager` composes platforms
+  and build-tools into the same home, and the GitHub Action exports
+  `ANDROID_HOME`/`ANDROID_SDK_ROOT`/`NDK_HOME`/`ANDROID_NDK_HOME`
 - `ovm use node@22` / `ovm use --path node@22` — set global defaults or pin
   per-project in `.ovm.toml`; `.tool-versions` and runtime version files are
   also read

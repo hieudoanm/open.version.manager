@@ -22,6 +22,9 @@ pub enum Runtime {
     Deno,
     Ruby,
     Uv,
+    Gradle,
+    AndroidSdk,
+    AndroidNdk,
 }
 
 impl Runtime {
@@ -38,6 +41,9 @@ impl Runtime {
             "deno" => Some(Self::Deno),
             "ruby" => Some(Self::Ruby),
             "uv" | "uvx" => Some(Self::Uv),
+            "gradle" => Some(Self::Gradle),
+            "android-sdk" | "sdkmanager" | "avdmanager" => Some(Self::AndroidSdk),
+            "android-ndk" | "ndk" | "ndk-build" => Some(Self::AndroidNdk),
             _ => None,
         }
     }
@@ -55,6 +61,9 @@ impl Runtime {
             Self::Deno => "deno",
             Self::Ruby => "ruby",
             Self::Uv => "uv",
+            Self::Gradle => "gradle",
+            Self::AndroidSdk => "android-sdk",
+            Self::AndroidNdk => "android-ndk",
         }
     }
 
@@ -75,7 +84,22 @@ impl Runtime {
             Self::Kotlin => req.trim_start_matches('v').to_string(),
             Self::Bun => req.trim_start_matches("bun-").to_string(),
             Self::Deno => req.trim_start_matches("deno-").to_string(),
-            Self::Rust | Self::Swift | Self::Ruby | Self::Uv => req.to_string(),
+            Self::Rust | Self::Swift | Self::Ruby | Self::Uv | Self::Gradle | Self::AndroidSdk => {
+                req.to_string()
+            }
+            // ndk releases are labelled r<major><letter> upstream (r27c, r29);
+            // the sdk repository indexes them numerically, so `r27c` resolves
+            // like the release line `27`.
+            Self::AndroidNdk => {
+                let stripped = req.strip_prefix('r').unwrap_or(req);
+                if stripped.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+                    stripped
+                        .trim_end_matches(|c: char| c.is_ascii_alphabetic())
+                        .to_string()
+                } else {
+                    req.to_string()
+                }
+            }
         }
     }
 }
@@ -363,6 +387,9 @@ pub fn remote_versions(tool: &str) -> FetchResult<Vec<String>> {
         Runtime::Deno => deno_versions(),
         Runtime::Uv => uv_versions(),
         Runtime::Ruby => ruby_versions(),
+        Runtime::Gradle => gradle_versions(),
+        Runtime::AndroidSdk => android_repository_versions("cmdline-tools"),
+        Runtime::AndroidNdk => android_repository_versions("ndk"),
     }
 }
 
@@ -636,6 +663,9 @@ pub fn install(paths: &OpenVmPaths, tool: &str, version: &str) -> FetchResult<Pa
         Runtime::Deno => install_deno(paths, version, &staging),
         Runtime::Ruby => install_ruby(paths, version, &dir),
         Runtime::Uv => install_uv(paths, version, &staging),
+        Runtime::Gradle => install_gradle(paths, version, &staging),
+        Runtime::AndroidSdk => install_android_sdk(paths, version, &staging),
+        Runtime::AndroidNdk => install_android_ndk(paths, version, &staging),
     };
     if let Err(err) = result {
         let _ = fs::remove_dir_all(&staging);
@@ -757,6 +787,13 @@ pub fn install_present(paths: &OpenVmPaths, runtime: Runtime, version: &str) -> 
         Runtime::Bun => executable_in_bin(&dir, "bun").is_file(),
         Runtime::Deno => executable_in_bin(&dir, "deno").is_file(),
         Runtime::Uv => executable_in_bin(&dir, "uv").is_file(),
+        Runtime::Gradle => executable_in_bin(&dir, "gradle").is_file(),
+        Runtime::AndroidSdk => platform_executable_path(
+            &dir.join("cmdline-tools").join("latest").join("bin"),
+            "sdkmanager",
+        )
+        .is_file(),
+        Runtime::AndroidNdk => platform_executable_path(&dir, "ndk-build").is_file(),
         Runtime::Ruby => executable_in_bin(&dir, "ruby").is_file(),
         Runtime::Swift => false,
     }
@@ -1913,6 +1950,284 @@ fn install_uv(paths: &OpenVmPaths, version: &str, dir: &Path) -> FetchResult<()>
     )
 }
 
+// ---------------------------------------------------------------------------
+// Gradle
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct GradleVersionEntry {
+    version: String,
+    #[serde(default)]
+    snapshot: bool,
+    #[serde(default)]
+    nightly: bool,
+    #[serde(default, rename = "releaseNightly")]
+    release_nightly: bool,
+    #[serde(default)]
+    broken: bool,
+    #[serde(default, rename = "activeRc")]
+    active_rc: bool,
+    #[serde(default, rename = "rcFor")]
+    rc_for: String,
+    #[serde(default, rename = "milestoneFor")]
+    milestone_for: String,
+}
+
+fn gradle_versions() -> FetchResult<Vec<String>> {
+    let text = download_string("https://services.gradle.org/versions/all")?;
+    let entries: Vec<GradleVersionEntry> = serde_json::from_str(&text)
+        .map_err(|e| error(format!("failed to parse gradle version index: {e}")))?;
+    let mut versions: Vec<String> = entries
+        .into_iter()
+        .filter(|entry| {
+            !entry.snapshot
+                && !entry.nightly
+                && !entry.release_nightly
+                && !entry.broken
+                && !entry.active_rc
+                && entry.rc_for.is_empty()
+                && entry.milestone_for.is_empty()
+        })
+        .map(|entry| entry.version)
+        .collect();
+    dedup_versions(&mut versions);
+    versions.sort_by(|a, b| compare_versions(b, a));
+    Ok(versions)
+}
+
+fn install_gradle(paths: &OpenVmPaths, version: &str, dir: &Path) -> FetchResult<()> {
+    let name = format!("gradle-{version}-bin.zip");
+    let url = format!("https://services.gradle.org/distributions/{name}");
+    let archive = paths.cache_dir().join(&name);
+    download_file_once(&url, &archive)?;
+    // extract_zip strips the single gradle-<version> root, leaving bin/gradle.
+    extract_zip(&archive, dir)?;
+    require_file(
+        &executable_in_bin(dir, "gradle"),
+        "Gradle install did not contain bin/gradle",
+    )?;
+    write_provenance(
+        dir,
+        "gradle",
+        version,
+        vec![install_artifact(name, url, None)],
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Android SDK / NDK
+//
+// Both are indexed in the same machine-readable repository document that
+// sdkmanager itself consumes. The scanner below is deliberately a targeted
+// string scan rather than a full XML parse: the document structure has been
+// stable for a decade, and the scan fails loudly (empty results error out at
+// resolution time) rather than guessing.
+// ---------------------------------------------------------------------------
+
+const ANDROID_REPOSITORY_XML: &str = "https://dl.google.com/android/repository/repository2-1.xml";
+const ANDROID_REPOSITORY_BASE: &str = "https://dl.google.com/android/repository/";
+
+struct AndroidArchive {
+    version: String,
+    url: String,
+    sha1: String,
+}
+
+fn android_host_os() -> FetchResult<&'static str> {
+    match std::env::consts::OS {
+        "macos" => Ok("macosx"),
+        "linux" => Ok("linux"),
+        "windows" => Ok("windows"),
+        os => Err(error(format!("no Android SDK archive for {os}"))),
+    }
+}
+
+/// Extract the text between the first `<tag…>` and `</tag>` in `block`,
+/// tolerating attributes on the opening tag.
+fn xml_tag_text<'a>(block: &'a str, tag: &str) -> Option<&'a str> {
+    let open = format!("<{tag}");
+    let start = block.find(&open)?;
+    let content_start = block[start..].find('>').map(|i| start + i + 1)?;
+    let close = format!("</{tag}>");
+    let end = block[content_start..]
+        .find(&close)
+        .map(|i| content_start + i)?;
+    Some(block[content_start..end].trim())
+}
+
+/// Scan the sdk repository document for archives of `<prefix>;<version>`
+/// packages matching the host OS. Returns newest-first by numeric version.
+fn android_archives(prefix: &str) -> FetchResult<Vec<AndroidArchive>> {
+    let xml = download_string(ANDROID_REPOSITORY_XML)?;
+    scan_android_archives(&xml, prefix, android_host_os()?)
+}
+
+/// Pure scanner over the repository document, split out for testing: the
+/// document structure has been stable for a decade, and failing to find any
+/// archive errors out at resolution time rather than guessing.
+fn scan_android_archives(xml: &str, prefix: &str, host_os: &str) -> FetchResult<Vec<AndroidArchive>> {
+    let host = format!("<host-os>{host_os}</host-os>");
+    let marker = format!("<remotePackage path=\"{prefix};");
+    let mut archives = Vec::new();
+    let mut rest = xml;
+    while let Some(pos) = rest.find(&marker) {
+        let after = &rest[pos + marker.len()..];
+        let Some(version_end) = after.find('"') else {
+            break;
+        };
+        let Some(block_end) = after.find("</remotePackage>") else {
+            break;
+        };
+        let version = after[..version_end].to_string();
+        if !version.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+            rest = &after[block_end..];
+            continue;
+        }
+        let block = &after[..block_end];
+        for archive_block in block.split("<archive>").skip(1) {
+            if !archive_block.contains(&host) {
+                continue;
+            }
+            let (Some(url), Some(sha1)) = (
+                xml_tag_text(archive_block, "url"),
+                xml_tag_text(archive_block, "checksum"),
+            ) else {
+                continue;
+            };
+            archives.push(AndroidArchive {
+                version: version.clone(),
+                url: format!("{ANDROID_REPOSITORY_BASE}{url}"),
+                sha1: sha1.to_string(),
+            });
+        }
+        rest = &after[block_end..];
+    }
+    archives.sort_by(|a, b| compare_versions(&b.version, &a.version));
+    Ok(archives)
+}
+
+fn android_repository_versions(prefix: &str) -> FetchResult<Vec<String>> {
+    let mut versions: Vec<String> = android_archives(prefix)?
+        .into_iter()
+        .map(|archive| archive.version)
+        .collect();
+    dedup_versions(&mut versions);
+    versions.sort_by(|a, b| compare_versions(b, a));
+    if versions.is_empty() {
+        return Err(error(format!(
+            "no `{prefix}` packages found in the Android sdk repository index"
+        )));
+    }
+    Ok(versions)
+}
+
+fn android_archive(prefix: &str, version: &str) -> FetchResult<AndroidArchive> {
+    android_archives(prefix)?
+        .into_iter()
+        .find(|archive| archive.version == version)
+        .ok_or_else(|| {
+            error(format!(
+                "no `{prefix}` archive for version {version} on this platform"
+            ))
+        })
+}
+
+fn verify_download_sha1(path: &Path, expected: &str) -> FetchResult<()> {
+    use sha1::Digest as _;
+    let mut file = fs::File::open(path).map_err(|e| io_error("failed to open download", e))?;
+    let mut hasher = sha1::Sha1::new();
+    io::copy(&mut file, &mut hasher).map_err(|e| io_error("failed to hash download", e))?;
+    let actual = hex::encode(hasher.finalize());
+    if actual != expected {
+        let _ = fs::remove_file(path);
+        return Err(error(format!(
+            "checksum mismatch for {}: expected sha1 {expected}, got {actual}",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
+fn install_android_sdk(paths: &OpenVmPaths, version: &str, dir: &Path) -> FetchResult<()> {
+    let archive_meta = android_archive("cmdline-tools", version)?;
+    let file_name = archive_meta
+        .url
+        .rsplit('/')
+        .next()
+        .unwrap_or("commandlinetools.zip")
+        .to_string();
+    let archive = paths.cache_dir().join(&file_name);
+    download_file_once(&archive_meta.url, &archive)?;
+    verify_download_sha1(&archive, &archive_meta.sha1)?;
+    // extract_zip strips the single cmdline-tools root, leaving bin/, lib/,
+    // source.properties and friends directly in the install dir.
+    extract_zip(&archive, dir)?;
+    // Re-nest into the conventional cmdline-tools/latest layout: sdkmanager
+    // derives the sdk root from its own location, and Android tooling
+    // (gradle plugins, tauri) hardcodes this relative path.
+    let latest = dir.join("cmdline-tools").join("latest");
+    fs::create_dir_all(&latest)
+        .map_err(|e| io_error("failed to create cmdline-tools layout", e))?;
+    let entries: Vec<PathBuf> = fs::read_dir(dir)
+        .map_err(|e| io_error("failed to read sdk install", e))?
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.file_name().and_then(|n| n.to_str()) != Some("cmdline-tools"))
+        .collect();
+    for entry in entries {
+        let Some(name) = entry.file_name() else {
+            continue;
+        };
+        fs::rename(&entry, latest.join(name))
+            .map_err(|e| io_error("failed to nest cmdline-tools layout", e))?;
+    }
+    let sdkmanager = platform_executable_path(&latest.join("bin"), "sdkmanager");
+    require_file(
+        &sdkmanager,
+        "Android sdk install did not contain cmdline-tools/latest/bin/sdkmanager",
+    )?;
+    write_provenance(
+        dir,
+        "android-sdk",
+        version,
+        vec![install_artifact(
+            file_name,
+            archive_meta.url,
+            Some(archive_meta.sha1),
+        )],
+    )
+}
+
+fn install_android_ndk(paths: &OpenVmPaths, version: &str, dir: &Path) -> FetchResult<()> {
+    let archive_meta = android_archive("ndk", version)?;
+    let file_name = archive_meta
+        .url
+        .rsplit('/')
+        .next()
+        .unwrap_or("android-ndk.zip")
+        .to_string();
+    let archive = paths.cache_dir().join(&file_name);
+    download_file_once(&archive_meta.url, &archive)?;
+    verify_download_sha1(&archive, &archive_meta.sha1)?;
+    // extract_zip strips the single android-ndk-r* root; ndk-build and the
+    // toolchain directories then sit directly in the install dir.
+    extract_zip(&archive, dir)?;
+    require_file(
+        &platform_executable_path(dir, "ndk-build"),
+        "Android ndk install did not contain ndk-build",
+    )?;
+    write_provenance(
+        dir,
+        "android-ndk",
+        version,
+        vec![install_artifact(
+            file_name,
+            archive_meta.url,
+            Some(archive_meta.sha1),
+        )],
+    )
+}
+
 fn bun_versions() -> FetchResult<Vec<String>> {
     let mut versions = Vec::new();
     for release in github_releases("oven-sh/bun", 30, 2)? {
@@ -2056,6 +2371,20 @@ pub fn executable_path(
             &paths.install_dir(&canonical, version).join("bin"),
             "corepack",
         );
+    }
+    if Runtime::from_tool(tool) == Some(Runtime::AndroidSdk) && !path.is_file() {
+        // The Android SDK keeps its conventional layout: sdkmanager and
+        // avdmanager live in cmdline-tools/latest/bin so that sdkmanager can
+        // resolve the sdk root from its own location.
+        path = platform_executable_path(
+            &install_dir.join("cmdline-tools").join("latest").join("bin"),
+            executable,
+        );
+    }
+    if Runtime::from_tool(tool) == Some(Runtime::AndroidNdk) && !path.is_file() {
+        // ndk-build/ndk-gdb are scripts at the NDK root; moving them into bin/
+        // would break their self-locating logic, so resolution probes the root.
+        path = platform_executable_path(&install_dir, executable);
     }
     if path.is_file() {
         Ok(path)
@@ -3344,4 +3673,92 @@ mod tests {
             std::env::remove_var("OVM_MIRROR");
         }
     }
+
+    #[test]
+    fn scan_android_archives_extracts_host_matching_entries() {
+        let xml = r#"
+<remotePackage path="cmdline-tools;13.0">
+  <archives>
+    <archive>
+      <complete>
+        <size>100</size>
+        <checksum>aaaa1111</checksum>
+        <url>commandlinetools-linux-11479570_latest.zip</url>
+      </complete>
+      <host-os>linux</host-os>
+    </archive>
+    <archive>
+      <complete>
+        <size>200</size>
+        <checksum>bbbb2222</checksum>
+        <url>commandlinetools-mac-11479570_latest.zip</url>
+      </complete>
+      <host-os>macosx</host-os>
+    </archive>
+  </archives>
+</remotePackage>
+<remotePackage path="cmdline-tools;12.0">
+  <archives>
+    <archive>
+      <complete>
+        <checksum>cccc3333</checksum>
+        <url>commandlinetools-mac-11076708_latest.zip</url>
+      </complete>
+      <host-os>macosx</host-os>
+    </archive>
+  </archives>
+</remotePackage>
+<remotePackage path="ndk;29.0.1">
+  <archives>
+    <archive>
+      <complete>
+        <checksum>dddd4444</checksum>
+        <url>android-ndk-r29-darwin.zip</url>
+      </complete>
+      <host-os>macosx</host-os>
+    </archive>
+  </archives>
+</remotePackage>
+"#;
+        let archives = scan_android_archives(xml, "cmdline-tools", "macosx").unwrap();
+        assert_eq!(archives.len(), 2);
+        assert_eq!(archives[0].version, "13.0");
+        assert_eq!(archives[1].version, "12.0");
+        assert_eq!(
+            archives[0].url,
+            "https://dl.google.com/android/repository/commandlinetools-mac-11479570_latest.zip"
+        );
+        assert_eq!(archives[0].sha1, "bbbb2222");
+    }
+
+    #[test]
+    fn scan_android_archives_ignores_other_hosts_and_missing_fields() {
+        let xml = r#"
+<remotePackage path="cmdline-tools;13.0">
+  <archives>
+    <archive>
+      <complete><checksum>aaaa</checksum><url>tools-linux.zip</url></complete>
+      <host-os>linux</host-os>
+    </archive>
+    <archive>
+      <complete><url>no-checksum-mac.zip</url></complete>
+      <host-os>macosx</host-os>
+    </archive>
+  </archives>
+</remotePackage>
+"#;
+        let archives = scan_android_archives(xml, "cmdline-tools", "macosx").unwrap();
+        assert!(archives.is_empty());
+    }
+
+    #[test]
+    fn android_ndk_normalize_accepts_upstream_release_labels() {
+        assert_eq!(Runtime::AndroidNdk.normalize("r27c"), "27");
+        assert_eq!(Runtime::AndroidNdk.normalize("r29"), "29");
+        assert_eq!(Runtime::AndroidNdk.normalize("29.0.14206865"), "29.0.14206865");
+        assert_eq!(Runtime::AndroidNdk.normalize("latest"), "latest");
+    }
+
+
 }
+

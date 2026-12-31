@@ -70,6 +70,18 @@
   `java@21.0.5+jre` installs the smaller JRE instead of the default JDK.
 - Kotlin: `kotlin-compiler` archives from JetBrains GitHub releases with
   SHA-256 digest verification
+- Gradle: distribution zips from services.gradle.org (version metadata from
+  the `/versions/all` feed) with upstream SHA-256 checksum verification
+- Android SDK: `cmdline-tools` archives resolved from the official Google
+  repository index (`repository2-1.xml`) with upstream SHA-1 checksum
+  verification — the index only publishes SHA-1. Installs use the
+  `<sdk>/cmdline-tools/latest/` layout sdkmanager expects, so subsequent
+  `sdkmanager "platforms;android-X" "build-tools;X"` invocations compose into
+  the same SDK home; the action exports `ANDROID_HOME`/`ANDROID_SDK_ROOT`
+- Android NDK: per-release archives from the same Google repository index
+  with SHA-1 verification. Upstream release labels (`r29`, `r27c`) normalize
+  to the numeric release line; the action exports `NDK_HOME` and
+  `ANDROID_NDK_HOME`
 - Bun: single-binary `bun-<os>-<arch>.zip` archives from oven-sh/bun GitHub
   releases with `SHASUMS256.txt` verification; `bunx` is provided as a hardlink
   to `bun` (Bun dispatches on `argv[0]`)

@@ -116,6 +116,21 @@ impl Registry {
                 &["uv", "uvx"],
                 "https://github.com/astral-sh/uv/releases",
             ),
+            (
+                "gradle",
+                &["gradle"],
+                "https://services.gradle.org/versions/all",
+            ),
+            (
+                "android-sdk",
+                &["sdkmanager", "avdmanager"],
+                "https://dl.google.com/android/repository/repository2-1.xml",
+            ),
+            (
+                "android-ndk",
+                &["ndk-build", "ndk-gdb"],
+                "https://dl.google.com/android/repository/repository2-1.xml",
+            ),
         ];
         for (name, exes, versions_url) in entries {
             registry.plugins.insert(
